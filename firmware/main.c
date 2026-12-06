@@ -631,19 +631,23 @@ static bool fpga_write_command(uint8_t command, uint32_t value)
 
 static bool fpga_read_status(uint32_t *status_out)
 {
-    uint8_t tx[DDC_FPGA_FRAME_HEADER_LEN + 4u];
-    uint8_t rx[DDC_FPGA_FRAME_HEADER_LEN + 4u];
+    uint8_t tx[DDC_FPGA_FRAME_HEADER_LEN];
+    uint8_t rx[4];
 
     if (status_out == NULL || !runtime_spi_ready) {
         return false;
     }
 
-    ddc_make_u32_command(tx, DDC_FPGA_CMD_GET_STATUS, 0u);
+    tx[0] = DDC_FPGA_SYNC;
+    tx[1] = DDC_FPGA_PROTOCOL_VERSION;
+    tx[2] = DDC_FPGA_CMD_GET_STATUS;
+    tx[3] = 4u;
     memset(rx, 0, sizeof(rx));
     ice_spi_chip_select(FPGA_DATA.bus.CS_cram);
-    spi_write_read_blocking(FPGA_DATA.bus.peripheral, tx, rx, sizeof(tx));
+    ice_spi_write_blocking(tx, sizeof(tx));
+    ice_spi_read_blocking(rx, sizeof(rx));
     ice_spi_chip_deselect(FPGA_DATA.bus.CS_cram);
-    *status_out = ddc_get_le32(&rx[DDC_FPGA_FRAME_HEADER_LEN]);
+    *status_out = ddc_get_le32(rx);
     return true;
 }
 
@@ -1372,15 +1376,20 @@ static void handle_line(const char *line, uint8_t length)
 #else
         unsigned long rx_crc = 0ul;
 #endif
+#ifdef DDC_HAS_STORED_TX
+        unsigned long tx_crc = (unsigned long)DDC_FPGA_TX_BITSTREAM_CRC32;
+#else
+        unsigned long tx_crc = 0ul;
+#endif
         uint32_t fpga_stat = 0u;
         if (fpga_ready && runtime_spi_ready) {
             fpga_read_status(&fpga_stat);
         }
         snprintf(reply, sizeof(reply),
-                 "DEBUG: ready=%d, img=%s, rx_crc=%08lx, opmode=%s, cap_alt=%d, play_alt=%d, tx=%d, "
+                 "DEBUG: ready=%d, img=%s, rx_crc=%08lx, tx_crc=%08lx, opmode=%s, cap_alt=%d, play_alt=%d, tx=%d, "
                  "tx_mode=%s, tx_gain=%u, tx_to=%lu, freq=%lu, txfreq=%lu, "
                  "tx_cnt=%lu, tx_uf=%lu, g13=%d, g14=%d, g15=%d, g16=%d, g28=%d, ref=%d, wdog=%d, fpga_stat=%08lx\r\nOK\r\n",
-                 fpga_ready, fpga_image_name(active_fpga_image), rx_crc, op_mode_name(op_mode),
+                 fpga_ready, fpga_image_name(active_fpga_image), rx_crc, tx_crc, op_mode_name(op_mode),
                  capture_alt, playback_alt, ptt_active ? 1 : 0,
                  tx_mode_name(tx_mode), tx_gain, (unsigned long)tx_timeout_ms,
                  (unsigned long)last_frequency_hz, (unsigned long)tx_frequency_hz,
