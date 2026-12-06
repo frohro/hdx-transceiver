@@ -208,6 +208,8 @@ static const char *tx_mode_name(uint8_t mode)
         return "CW";
     case DDC_TX_MODE_TONE:
         return "TONE";
+    case DDC_TX_MODE_TEST:
+        return "TEST";
     default:
         return "IQ";
     }
@@ -1281,8 +1283,10 @@ static void handle_line(const char *line, uint8_t length)
             tx_mode = DDC_TX_MODE_CW;
         } else if (strcmp(m, "TONE") == 0) {
             tx_mode = DDC_TX_MODE_TONE;
+        } else if (strcmp(m, "TEST") == 0) {
+            tx_mode = DDC_TX_MODE_TEST;
         } else {
-            cdc_write("ERROR,TXMODE must be IQ, CW, or TONE\r\n");
+            cdc_write("ERROR,TXMODE must be IQ, CW, TONE, or TEST\r\n");
             return;
         }
         if (ptt_active && fpga_ready && runtime_spi_ready) {
@@ -1457,7 +1461,7 @@ static void handle_line(const char *line, uint8_t length)
                   "  TXFREQ,<hz>       - Set split TX frequency (0=coherent track RX)\r\n"
                   "  TX,<0|1>          - Key/unkey transmit PTT\r\n"
                   "  TXGAIN,<0..255>   - Set TX output scale\r\n"
-                  "  TXMODE,<IQ|CW|TONE>- Select TX modulator mode\r\n"
+                  "  TXMODE,<IQ|CW|TONE|TEST>- Select TX modulator mode\r\n"
                   "  CWKEY,<0|1>       - Key CW carrier while in TXMODE,CW\r\n"
                   "  TXTIMEOUT,<ms>    - Set TX watchdog timeout (0=disable, default 0)\r\n"
                   "  RATE,<hz>         - Set audio sample rate (48000|96000)\r\n"

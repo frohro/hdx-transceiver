@@ -92,9 +92,9 @@ def main():
     parser.add_argument("--gain", type=int, default=128, help="TXGAIN 0..255 (default: 128; 255 = max)")
     parser.add_argument(
         "--mode",
-        choices=["tone", "cw"],
+        choices=["tone", "cw", "test"],
         default="tone",
-        help="'tone' = continuous NCO carrier (default); 'cw' = TXMODE,CW + CWKEY,1",
+        help="'tone' = NCO carrier (default); 'cw' = CWKEY,1; 'test' = raw 7.68 MHz 0x00/0xFF DAC square wave",
     )
     args = parser.parse_args()
 

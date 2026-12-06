@@ -282,7 +282,24 @@ module ddc_tx_122m_tb;
             $fatal(1);
         end
 
-        /* 3. Verify idle clamp */
+        /* 3. Verify raw TEST square-wave bypass (tx_mode=3 -> 0x00 / 0xFF) */
+        spi_send_cmd(8'h05, 32'd7); /* tx_enable=1, tx_mode=3 (TEST) */
+        begin : check_raw_test
+            integer seen_lo, seen_hi, tc;
+            seen_lo = 0;
+            seen_hi = 0;
+            for (tc = 0; tc < 32; tc = tc + 1) begin
+                @(posedge dac_clk);
+                if (dac_data === 8'h00) seen_lo = seen_lo + 1;
+                if (dac_data === 8'hFF) seen_hi = seen_hi + 1;
+            end
+            if (seen_lo < 4 || seen_hi < 4) begin
+                $display("FAIL: TXMODE,TEST did not toggle 0x00/0xFF (lo=%0d hi=%0d)", seen_lo, seen_hi);
+                $fatal(1);
+            end
+        end
+
+        /* 4. Verify idle clamp */
         spi_send_cmd(8'h05, 32'd0);
         #1000;
         if (dac_data !== 8'h80) begin

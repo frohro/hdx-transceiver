@@ -25,7 +25,8 @@ enum ddc_fpga_command {
 enum ddc_tx_mode {
     DDC_TX_MODE_IQ = 0u,
     DDC_TX_MODE_CW = 1u,
-    DDC_TX_MODE_TONE = 2u
+    DDC_TX_MODE_TONE = 2u,
+    DDC_TX_MODE_TEST = 3u
 };
 
 /* The automatic overload path uses only verified gain states. */

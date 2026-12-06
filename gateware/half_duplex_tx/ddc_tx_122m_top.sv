@@ -394,6 +394,19 @@ module ddc_tx_122m_top (
         end
     end
 
+    /* Diagnostic mode 3 (TEST): drive raw 7.68 MHz 0x00/0xFF square wave directly to DAC,
+       bypassing NCO/EBR/DSP blocks so DAC hardware & SB_IO can be isolated cleanly. */
+    reg [2:0] raw_test_div = 3'd0;
+    always @(posedge clk_61m or negedge internal_rst_n) begin
+        if (!internal_rst_n)
+            raw_test_div <= 3'd0;
+        else
+            raw_test_div <= raw_test_div + 3'd1;
+    end
+    wire [7:0] dac_out_bus = (tx_en_reg && (tx_mode_reg == 2'd3))
+                           ? {8{raw_test_div[2]}}
+                           : dac_even;
+
     /* Drive MS9708 DAC bus at 61.44 MSPS SDR on posedge clk_61m and clock it on
        negedge clk_61m (180 deg out of phase: ~8.14 ns setup, hold, and pulse width). */
     genvar bit_idx;
@@ -406,7 +419,7 @@ module ddc_tx_122m_top (
                 .OUTPUT_CLK   (clk_61m),
                 .CLOCK_ENABLE (1'b1),
                 .OUTPUT_ENABLE(1'b1),
-                .D_OUT_0      (dac_even[bit_idx])
+                .D_OUT_0      (dac_out_bus[bit_idx])
             );
         end
     endgenerate

@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+cd "${REPO_ROOT}"
+
+FLASH_ARGS=()
+TEST_ARGS=(--gain 255)
+for arg in "$@"; do
+    case "${arg}" in
+        --sudo)
+            FLASH_ARGS+=(--sudo)
+            ;;
+        *)
+            TEST_ARGS+=("${arg}")
+            ;;
+    esac
+done
+
+echo "=== [1/4] Simulate & Synthesize Gateware ==="
+bash gateware/build_gateware.sh
+
+echo ""
+echo "=== [2/4] Gateware Synthesis & Timing Summary ==="
+if [ -f gateware/build/ddc_sdr_tx_122m_synth.log ]; then
+    grep -E "Warning|Error|SB_MAC16|SB_RAM40_4K|SB_PLL40|SB_IO|Number of cells" \
+        gateware/build/ddc_sdr_tx_122m_synth.log | tail -n 25 || true
+fi
+if [ -f gateware/build/ddc_sdr_tx_122m_pnr.log ]; then
+    grep -E "Max frequency|ERROR|Warning|Info: Max" \
+        gateware/build/ddc_sdr_tx_122m_pnr.log | tail -n 15 || true
+fi
+
+echo ""
+echo "=== [3/4] Build & Flash Firmware ==="
+(cd firmware && ./build.sh)
+python3 firmware/tools/flash_rp2040.py "${FLASH_ARGS[@]}" firmware/build/ddc_sdr.uf2
+
+echo ""
+echo "=== [4/4] Run TX Carrier Diagnostic (${TEST_ARGS[*]}) ==="
+python3 tests/tx_carrier_test.py "${TEST_ARGS[@]}"
