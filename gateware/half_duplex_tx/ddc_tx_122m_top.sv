@@ -1,0 +1,423 @@
+`timescale 1ns/1ps
+
+//=============================================================================
+// Module: ddc_tx_122m_top
+// Description: Half-Duplex 122.88 MSPS DUC Transmitter for Dev-iCE iCE40UP5K-SG48.
+//              Uses tx_122m.pcf (Pin 35 / adc_data[7] omitted to unlock the
+//              UP5K PLL) and SB_PLL40_2F_CORE:
+//                - clk (Pin 37, 30.720 MHz) -> REFERENCECLK ONLY
+//                - PLLOUTGLOBALA = 122.880 MHz -> SB_IO DDR dac_clk (0 LUTs)
+//                - PLLOUTGLOBALB =  61.440 MHz -> Single global fabric clock
+//              Generates dual even/odd DAC bytes per 61.44 MHz cycle and outputs
+//              them at 122.88 MSPS via SB_IO DDR on dac_data[7:0], pushing the
+//              20m (14.050 MHz) first Nyquist image from 16.67 MHz up to 108.83 MHz.
+//=============================================================================
+
+module ddc_tx_122m_top (
+    input  wire       clk,
+    output wire       adc_clk,
+    output wire       dac_clk,
+    output wire [7:0] dac_data,
+    output wire       spi_miso,
+    input  wire       spi_mosi,
+    input  wire       spi_sck,
+    input  wire       spi_cs,
+    output wire       i2s_bck,
+    output wire       i2s_ws,
+    output wire       i2s_rx_data,
+    input  wire       i2s_tx_data,
+    output wire       fpga_int,
+    input  wire       encoder_a,
+    input  wire       encoder_b,
+    input  wire       encoder_button,
+    input  wire [3:0] pmod,
+    output wire       led_red,
+    output wire       led_yellow,
+    output wire       led_green
+);
+    /* SB_PLL40_CORE: 30.72 MHz -> 122.88 MHz single output (Port A only).
+       DIVR=0, DIVF=31 (F_VCO = 30.72 * 32 = 983.04 MHz), DIVQ=3 (F_OUT = 122.88 MHz),
+       FILTER_RANGE=3 (26 <= F_PFD = 30.72 MHz < 44).
+       Using single-output SB_PLL40_CORE (PLLOUTCORE -> SB_GB) avoids Port B,
+       which shares GBIN1 / Pin 37 where the 30.72 MHz oscillator input enters. */
+    wire            clk_122m_core;
+    (* keep *) wire clk_122m;
+    (* keep *) wire clk_61m;
+    wire            pll_lock;
+
+    SB_PLL40_CORE #(
+        .FEEDBACK_PATH("SIMPLE"),
+        .DELAY_ADJUSTMENT_MODE_FEEDBACK("FIXED"),
+        .DELAY_ADJUSTMENT_MODE_RELATIVE("FIXED"),
+        .PLLOUT_SELECT("GENCLK"),
+        .SHIFTREG_DIV_MODE(2'b00),
+        .FDA_FEEDBACK(4'b0000),
+        .FDA_RELATIVE(4'b0000),
+        .DIVR(4'b0000),
+        .DIVF(7'b0011111),
+        .DIVQ(3'b011),
+        .FILTER_RANGE(3'b011)
+    ) u_pll (
+        .REFERENCECLK   (clk),
+        .PLLOUTCORE     (clk_122m_core),
+        .PLLOUTGLOBAL   (),
+        .EXTFEEDBACK    (1'b0),
+        .DYNAMICDELAY   (8'd0),
+        .LOCK           (pll_lock),
+        .BYPASS         (1'b0),
+        .RESETB         (1'b1),
+        .LATCHINPUTVALUE(1'b0),
+        .SDO            (),
+        .SDI            (1'b0),
+        .SCLK           (1'b0)
+    );
+
+    SB_GB u_gb_122m (
+        .USER_SIGNAL_TO_GLOBAL_BUFFER(clk_122m_core),
+        .GLOBAL_BUFFER_OUTPUT        (clk_122m)
+    );
+
+    /* Divide 122.88 MHz by 2 for 61.44 MHz global fabric clock */
+    reg clk_61m_div = 1'b0;
+    always @(posedge clk_122m)
+        clk_61m_div <= ~clk_61m_div;
+
+    SB_GB u_gb_61m (
+        .USER_SIGNAL_TO_GLOBAL_BUFFER(clk_61m_div),
+        .GLOBAL_BUFFER_OUTPUT        (clk_61m)
+    );
+
+    /* Power-on reset held until PLL locks + 255 cycles on clk_61m (registered glitch-free) */
+    reg       lock_s1 = 1'b0;
+    reg       lock_s2 = 1'b0;
+    reg [7:0] por_cnt = 8'd0;
+    reg       internal_rst_n = 1'b0;
+
+    always @(posedge clk_61m) begin
+        lock_s1 <= pll_lock;
+        lock_s2 <= lock_s1;
+        if (!lock_s2) begin
+            por_cnt        <= 8'd0;
+            internal_rst_n <= 1'b0;
+        end else if (por_cnt != 8'hFF) begin
+            por_cnt        <= por_cnt + 8'd1;
+            internal_rst_n <= 1'b0;
+        end else begin
+            internal_rst_n <= 1'b1;
+        end
+    end
+
+    /* Synchronous 30.72 MHz clock-enable toggle inside clk_61m */
+    reg ce_30m = 1'b0;
+    always @(posedge clk_61m or negedge internal_rst_n) begin
+        if (!internal_rst_n)
+            ce_30m <= 1'b0;
+        else
+            ce_30m <= ~ce_30m;
+    end
+
+    wire        cmd_freq_valid;
+    wire [31:0] cmd_freq_val;
+    wire        cmd_rate_valid;
+    wire [31:0] cmd_rate_val;
+    wire        cmd_clear_otr;
+    wire        cmd_tx_ctrl_valid;
+    wire [31:0] cmd_tx_ctrl_val;
+    wire        cmd_tx_gain_valid;
+    wire [31:0] cmd_tx_gain_val;
+    wire        cmd_tx_freq_valid;
+    wire [31:0] cmd_tx_freq_val;
+    wire        unused_r, unused_y, unused_g;
+
+    reg        rate_select_reg    = 1'b0;
+    reg        cmd_rate_valid_d1  = 1'b0;
+    reg        cmd_rate_valid_d2  = 1'b0;
+    reg        cmd_rate_96k_b0_r  = 1'b0;
+    reg        cmd_rate_96k_b1_r  = 1'b0;
+    reg        cmd_rate_1_b0_r    = 1'b0;
+    reg        cmd_rate_0_b1_r    = 1'b0;
+    reg        cmd_rate_1_b2_r    = 1'b0;
+    reg        cmd_rate_0_b2_r    = 1'b0;
+    reg        cmd_rate_0_b3_r    = 1'b0;
+    reg        cmd_rate_is_96_r   = 1'b0;
+    reg        tx_en_reg          = 1'b0;
+    reg [1:0]  tx_mode_reg        = 2'd0;
+    reg        cw_key_reg         = 1'b0;
+    reg [7:0]  tx_gain_reg        = 8'hFF;
+    reg        spi_trig_r         = 1'b0;
+    reg [11:0] spi_led_pre        = 12'd0;
+    reg        spi_led_pre_zero_r = 1'b0;
+    reg [12:0] spi_led_cnt        = 13'd0;
+    reg        spi_led_cnt_zero_r = 1'b0;
+    reg        spi_led_active     = 1'b0;
+
+    always @(posedge clk_61m or negedge internal_rst_n) begin
+        if (!internal_rst_n) begin
+            rate_select_reg    <= 1'b0;
+            cmd_rate_valid_d1  <= 1'b0;
+            cmd_rate_valid_d2  <= 1'b0;
+            cmd_rate_96k_b0_r  <= 1'b0;
+            cmd_rate_96k_b1_r  <= 1'b0;
+            cmd_rate_1_b0_r    <= 1'b0;
+            cmd_rate_0_b1_r    <= 1'b0;
+            cmd_rate_1_b2_r    <= 1'b0;
+            cmd_rate_0_b2_r    <= 1'b0;
+            cmd_rate_0_b3_r    <= 1'b0;
+            cmd_rate_is_96_r   <= 1'b0;
+            tx_en_reg          <= 1'b0;
+            tx_mode_reg        <= 2'd0;
+            cw_key_reg         <= 1'b0;
+            tx_gain_reg        <= 8'hFF;
+            spi_trig_r         <= 1'b0;
+            spi_led_pre        <= 12'd0;
+            spi_led_pre_zero_r <= 1'b0;
+            spi_led_cnt        <= 13'd0;
+            spi_led_cnt_zero_r <= 1'b0;
+            spi_led_active     <= 1'b0;
+        end else begin
+            cmd_rate_valid_d1 <= cmd_rate_valid;
+            cmd_rate_valid_d2 <= cmd_rate_valid_d1;
+            cmd_rate_96k_b0_r <= (cmd_rate_val[7:0]   == 8'h00);
+            cmd_rate_96k_b1_r <= (cmd_rate_val[15:8]  == 8'h77);
+            cmd_rate_1_b0_r   <= (cmd_rate_val[7:0]   == 8'h01);
+            cmd_rate_0_b1_r   <= (cmd_rate_val[15:8]  == 8'h00);
+            cmd_rate_1_b2_r   <= (cmd_rate_val[23:16] == 8'h01);
+            cmd_rate_0_b2_r   <= (cmd_rate_val[23:16] == 8'h00);
+            cmd_rate_0_b3_r   <= (cmd_rate_val[31:24] == 8'h00);
+            cmd_rate_is_96_r  <= cmd_rate_0_b3_r &&
+                                 ((cmd_rate_1_b2_r && cmd_rate_96k_b1_r && cmd_rate_96k_b0_r) ||
+                                  (cmd_rate_0_b2_r && cmd_rate_0_b1_r   && cmd_rate_1_b0_r));
+            if (cmd_rate_valid_d2)
+                rate_select_reg <= cmd_rate_is_96_r;
+            if (cmd_tx_ctrl_valid) begin
+                tx_en_reg   <= cmd_tx_ctrl_val[0];
+                tx_mode_reg <= cmd_tx_ctrl_val[2:1];
+                cw_key_reg  <= cmd_tx_ctrl_val[3];
+            end
+            if (cmd_tx_gain_valid)
+                tx_gain_reg <= cmd_tx_gain_val[7:0];
+
+            spi_trig_r <= cmd_freq_valid || cmd_tx_freq_valid || cmd_rate_valid ||
+                          cmd_tx_ctrl_valid || cmd_tx_gain_valid;
+
+            if (spi_trig_r) begin
+                spi_led_pre        <= 12'hFFF;
+                spi_led_pre_zero_r <= 1'b0;
+                spi_led_cnt        <= 13'h1FFF;
+                spi_led_cnt_zero_r <= 1'b0;
+                spi_led_active     <= 1'b1;
+            end else if (spi_led_active) begin
+                if (spi_led_pre_zero_r) begin
+                    spi_led_pre        <= 12'hFFF;
+                    spi_led_pre_zero_r <= 1'b0;
+                    if (spi_led_cnt_zero_r) begin
+                        spi_led_active <= 1'b0;
+                    end else begin
+                        spi_led_cnt        <= spi_led_cnt - 13'd1;
+                        spi_led_cnt_zero_r <= (spi_led_cnt == 13'd1);
+                    end
+                end else begin
+                    spi_led_pre        <= spi_led_pre - 12'd1;
+                    spi_led_pre_zero_r <= (spi_led_pre == 12'd1);
+                end
+            end
+        end
+    end
+
+    /* Reuse verified spi_cmd_parser cleanly in clk_61m domain (2-FF toggle sync) */
+    spi_cmd_parser parser (
+        .clk_30m           (clk_61m),
+        .reset_n           (internal_rst_n),
+        .spi_sck           (spi_sck),
+        .spi_csn           (spi_cs),
+        .spi_mosi          (spi_mosi),
+        .spi_miso          (spi_miso),
+        .cmd_freq_valid    (cmd_freq_valid),
+        .cmd_freq_val      (cmd_freq_val),
+        .cmd_rate_valid    (cmd_rate_valid),
+        .cmd_rate_val      (cmd_rate_val),
+        .cmd_clear_otr     (cmd_clear_otr),
+        .cmd_tx_ctrl_valid (cmd_tx_ctrl_valid),
+        .cmd_tx_ctrl_val   (cmd_tx_ctrl_val),
+        .cmd_tx_gain_valid (cmd_tx_gain_valid),
+        .cmd_tx_gain_val   (cmd_tx_gain_val),
+        .cmd_tx_freq_valid (cmd_tx_freq_valid),
+        .cmd_tx_freq_val   (cmd_tx_freq_val),
+        .led_red           (unused_r),
+        .led_yellow        (unused_y),
+        .led_green         (unused_g)
+    );
+
+    i2s_clock_master_61m u_clock_master (
+        .clk_61m (clk_61m),
+        .ce_30m  (ce_30m),
+        .reset_n (internal_rst_n),
+        .rate_96 (rate_select_reg),
+        .i2s_bck (i2s_bck),
+        .i2s_ws  (i2s_ws)
+    );
+
+    wire signed [23:0] i2s_i, i2s_q;
+    wire               i2s_sample_valid;
+
+    i2s_slave_rx_61m u_slave_rx (
+        .clk_61m      (clk_61m),
+        .ce_30m       (ce_30m),
+        .reset_n      (internal_rst_n),
+        .i2s_bck      (i2s_bck),
+        .i2s_ws       (i2s_ws),
+        .i2s_tx_data  (i2s_tx_data),
+        .sample_i     (i2s_i),
+        .sample_q     (i2s_q),
+        .sample_valid (i2s_sample_valid)
+    );
+
+    wire signed [15:0] fir_i, fir_q;
+    wire               fir_valid;
+
+    tx_fir_interp_61m u_fir (
+        .clk_61m     (clk_61m),
+        .ce_30m      (ce_30m),
+        .reset_n     (internal_rst_n),
+        .rate_select (rate_select_reg),
+        .i_in        (i2s_i),
+        .q_in        (i2s_q),
+        .valid_in    (i2s_sample_valid),
+        .i_out       (fir_i),
+        .q_out       (fir_q),
+        .valid_out   (fir_valid)
+    );
+
+    wire signed [15:0] cic_i, cic_q;
+
+    tx_cic_interp_61m u_cic_i (
+        .clk_61m     (clk_61m),
+        .ce_30m      (ce_30m),
+        .reset_n     (internal_rst_n),
+        .rate_select (rate_select_reg),
+        .data_in     (fir_i),
+        .valid_in    (fir_valid),
+        .data_out    (cic_i)
+    );
+
+    tx_cic_interp_61m u_cic_q (
+        .clk_61m     (clk_61m),
+        .ce_30m      (ce_30m),
+        .reset_n     (internal_rst_n),
+        .rate_select (rate_select_reg),
+        .data_in     (fir_q),
+        .valid_in    (fir_valid),
+        .data_out    (cic_q)
+    );
+
+    /* Supports both stored TX mode (0x01) and DFU split TXFREQ mode (0x07) */
+    reg        tx_freq_nz_lo_r = 1'b0;
+    reg        tx_freq_nz_hi_r = 1'b0;
+    reg        tx_freq_nz_r    = 1'b0;
+    reg [31:0] cmd_tx_freq_d1  = 32'd0, cmd_tx_freq_d2 = 32'd0;
+    reg [31:0] cmd_freq_d1     = 32'd0, cmd_freq_d2    = 32'd0;
+    reg [31:0] active_tx_fcw   = 32'd0;
+    always @(posedge clk_61m or negedge internal_rst_n) begin
+        if (!internal_rst_n) begin
+            tx_freq_nz_lo_r <= 1'b0;
+            tx_freq_nz_hi_r <= 1'b0;
+            tx_freq_nz_r    <= 1'b0;
+            cmd_tx_freq_d1  <= 32'd0;
+            cmd_tx_freq_d2  <= 32'd0;
+            cmd_freq_d1     <= 32'd0;
+            cmd_freq_d2     <= 32'd0;
+            active_tx_fcw   <= 32'd0;
+        end else begin
+            tx_freq_nz_lo_r <= |cmd_tx_freq_val[15:0];
+            tx_freq_nz_hi_r <= |cmd_tx_freq_val[31:16];
+            tx_freq_nz_r    <= tx_freq_nz_lo_r || tx_freq_nz_hi_r;
+            cmd_tx_freq_d1  <= cmd_tx_freq_val;
+            cmd_tx_freq_d2  <= cmd_tx_freq_d1;
+            cmd_freq_d1     <= cmd_freq_val;
+            cmd_freq_d2     <= cmd_freq_d1;
+            active_tx_fcw   <= tx_freq_nz_r ? cmd_tx_freq_d2 : cmd_freq_d2;
+        end
+    end
+
+    wire signed [7:0] nco_sin_e, nco_cos_e, nco_sin_o, nco_cos_o;
+    nco_122m u_nco (
+        .clk_61m     (clk_61m),
+        .reset_n     (internal_rst_n),
+        .tuning_word (active_tx_fcw),
+        .sine_even   (nco_sin_e),
+        .cosine_even (nco_cos_e),
+        .sine_odd    (nco_sin_o),
+        .cosine_odd  (nco_cos_o)
+    );
+
+    wire [7:0] dac_even, dac_odd;
+    wire       rf_active;
+
+    tx_upconverter_122m u_upconverter (
+        .clk_61m      (clk_61m),
+        .ce_30m       (ce_30m),
+        .reset_n      (internal_rst_n),
+        .tx_enable    (tx_en_reg),
+        .tx_mode      (tx_mode_reg),
+        .cw_key       (cw_key_reg),
+        .tx_gain      (tx_gain_reg),
+        .i_baseband   (cic_i),
+        .q_baseband   (cic_q),
+        .cos_even     (nco_cos_e),
+        .sin_even     (nco_sin_e),
+        .cos_odd      (nco_cos_o),
+        .sin_odd      (nco_sin_o),
+        .dac_even_out (dac_even),
+        .dac_odd_out  (dac_odd),
+        .rf_active    (rf_active)
+    );
+
+    /* Hold odd byte by 1 clk_61m cycle so SB_IO D_OUT_0 (rising clk_61m) and
+       SB_IO D_OUT_1 (falling clk_61m) serialize exact (even, odd) pairs at 122.88 MSPS */
+    reg [7:0] dac_odd_d1 = 8'h80;
+    always @(posedge clk_61m or negedge internal_rst_n) begin
+        if (!internal_rst_n)
+            dac_odd_d1 <= 8'h80;
+        else
+            dac_odd_d1 <= dac_odd;
+    end
+
+    genvar bit_idx;
+    generate
+        for (bit_idx = 0; bit_idx < 8; bit_idx = bit_idx + 1) begin : gen_dac_ddr
+            SB_IO #(
+                .PIN_TYPE(6'b010000)
+            ) u_dac_data_ddr (
+                .PACKAGE_PIN  (dac_data[bit_idx]),
+                .OUTPUT_CLK   (clk_61m),
+                .CLOCK_ENABLE (1'b1),
+                .OUTPUT_ENABLE(1'b1),
+                .D_OUT_0      (dac_even[bit_idx]),
+                .D_OUT_1      (dac_odd_d1[bit_idx])
+            );
+        end
+    endgenerate
+
+    /* Drive MS9708 DAC clock at 122.88 MHz with rising edge on posedge clk_122m.
+       With clk_61m delayed ~2.2 ns after posedge clk_122m (divider FF + SB_GB),
+       rising dac_clk at T=8.14 ns gives ~5.9 ns setup and ~2.2 ns hold margin
+       (MS9708 requires >= 2.0 ns setup and >= 1.5 ns hold). */
+    SB_IO #(
+        .PIN_TYPE(6'b010000)
+    ) dac_clock_driver (
+        .PACKAGE_PIN  (dac_clk),
+        .OUTPUT_CLK   (clk_122m),
+        .CLOCK_ENABLE (1'b1),
+        .OUTPUT_ENABLE(1'b1),
+        .D_OUT_0      (1'b1),
+        .D_OUT_1      (1'b0)
+    );
+
+    assign led_green   = ~internal_rst_n;
+    assign led_yellow  = ~spi_led_active;
+    assign led_red     = ~rf_active;
+    assign adc_clk     = 1'b0;
+    assign i2s_rx_data = 1'b0;
+    assign fpga_int    = 1'b0;
+
+endmodule

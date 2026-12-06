@@ -1,0 +1,10 @@
+*/build/
+/oss-cad-suite/
+/pico-sdk/
+*.vcd
+*.fst
+*.uf2
+*.elf
+*.asc
+*.log
+/firmware/bitstreams/ddc_sdr_tx_122m.bin
