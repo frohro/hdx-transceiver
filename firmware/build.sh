@@ -95,8 +95,8 @@ if [ "${FPGA_BOOT_MODE:-STORED}" != "DFU" ] && [ -f "${GATEWARE_DIR}/build_gatew
     fi
     if [ "${need_gateware_synth}" -eq 1 ]; then
         if command -v yosys >/dev/null 2>&1 && command -v nextpnr-ice40 >/dev/null 2>&1 && command -v icepack >/dev/null 2>&1; then
-            echo "Synthesizing ${TX_TARGET_BIN} in ${GATEWARE_BUILD_DIR}..."
-            bash "${GATEWARE_DIR}/build_gateware.sh" tx_122m
+            echo "Synthesizing ${TX_TARGET_BIN} in ${GATEWARE_BUILD_DIR} (DAC_DDR_122M=${DAC_DDR_122M:-0})..."
+            DAC_DDR_122M="${DAC_DDR_122M:-0}" bash "${GATEWARE_DIR}/build_gateware.sh" tx_122m
         else
             echo "WARNING: ${tx_bin_path} is missing or older than gateware sources, and yosys/nextpnr-ice40/icepack were not found in PATH." >&2
         fi

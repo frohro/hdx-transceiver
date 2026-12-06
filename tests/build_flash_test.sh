@@ -7,18 +7,26 @@ cd "${REPO_ROOT}"
 
 FLASH_ARGS=()
 TEST_ARGS=(--gain 255)
+DAC_DDR_122M="${DAC_DDR_122M:-0}"
 for arg in "$@"; do
     case "${arg}" in
         --sudo)
             FLASH_ARGS+=(--sudo)
+            ;;
+        --122m)
+            DAC_DDR_122M=1
+            ;;
+        --61m)
+            DAC_DDR_122M=0
             ;;
         *)
             TEST_ARGS+=("${arg}")
             ;;
     esac
 done
+export DAC_DDR_122M
 
-echo "=== [1/4] Simulate & Synthesize Gateware ==="
+echo "=== [1/4] Simulate & Synthesize Gateware (DAC_DDR_122M=${DAC_DDR_122M}) ==="
 bash gateware/build_gateware.sh
 
 echo ""

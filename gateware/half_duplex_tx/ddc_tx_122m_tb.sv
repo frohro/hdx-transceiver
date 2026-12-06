@@ -186,6 +186,14 @@ module ddc_tx_122m_tb;
         end
     endtask
 
+`ifdef DAC_DDR_122M
+    localparam real    DAC_FS_HZ = 122880000.0;
+    localparam integer DAC_MULT  = 2;
+`else
+    localparam real    DAC_FS_HZ = 61440000.0;
+    localparam integer DAC_MULT  = 1;
+`endif
+
     task measure_tone_dbfs(
         input integer num_dac_clks,
         input real f1_hz,
@@ -202,7 +210,7 @@ module ddc_tx_122m_tb;
             acc2_i = 0.0; acc2_q = 0.0;
             for (k = 0; k < num_dac_clks; k = k + 1) begin
                 @(posedge dac_clk);
-                t_sec = k / 61440000.0;
+                t_sec = k / DAC_FS_HZ;
                 v = ($itor(dac_data) - 128.0);
                 ph1 = 2.0 * 3.141592653589793 * f1_hz * t_sec;
                 ph2 = 2.0 * 3.141592653589793 * f2_hz * t_sec;
@@ -253,20 +261,30 @@ module ddc_tx_122m_tb;
             $fatal(1);
         end
 
-        measure_tone_dbfs(4096, 14050000.0, 16670000.0, p_main, p_img);
-        $display("61.44M SDR TONE @ 14.050 MHz: carrier=%0.2f dBFS, old 16.67 MHz image=%0.2f dBFS",
-                 p_main, p_img);
+        measure_tone_dbfs(4096 * DAC_MULT, 14050000.0, 16670000.0, p_main, p_img);
+        $display("%0.2fM %s TONE @ 14.050 MHz: carrier=%0.2f dBFS, old 16.67 MHz image=%0.2f dBFS",
+                 DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR", p_main, p_img);
         if (p_main < -3.0 || p_img > -40.0) begin
             $display("FAIL: Expected strong 14.050 MHz and suppressed 16.670 MHz");
             $fatal(1);
         end
 
+        if (DAC_MULT == 2) begin
+            measure_tone_dbfs(4096 * DAC_MULT, 14050000.0, 47390000.0, p_main, p_img);
+            $display("122.88M DDR 61.44M-Nyquist image check @ 47.390 MHz: %0.2f dBFS", p_img);
+            if (p_img > -40.0) begin
+                $display("FAIL: Expected 47.390 MHz image suppressed in 122.88M DDR mode");
+                $fatal(1);
+            end
+        end
+
         /* 2. Verify 48 kHz IQ USB (+3 kHz) & LSB (-3 kHz) modulation @ 14.050 MHz */
         spi_send_cmd(8'h05, 32'd1); /* tx_enable=1, tx_mode=0 (IQ) */
         #400000;
-        measure_tone_dbfs(61440, 14053000.0, 14047000.0, p_usb, p_lsb);
+        measure_tone_dbfs(61440 * DAC_MULT, 14053000.0, 14047000.0, p_usb, p_lsb);
         supp_db = p_usb - p_lsb;
-        $display("61.44M SDR IQ USB (+3 kHz @ 14.050 MHz): USB/LSB supp = %0.2f dB", supp_db);
+        $display("%0.2fM %s IQ USB (+3 kHz @ 14.050 MHz): USB/LSB supp = %0.2f dB",
+                 DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR", supp_db);
         if (supp_db < 40.0) begin
             $display("FAIL: Insufficient USB suppression: %0.2f dB", supp_db);
             $fatal(1);
@@ -274,9 +292,10 @@ module ddc_tx_122m_tb;
 
         lsb_mode = 1'b1;
         #400000;
-        measure_tone_dbfs(61440, 14053000.0, 14047000.0, p_usb, p_lsb);
+        measure_tone_dbfs(61440 * DAC_MULT, 14053000.0, 14047000.0, p_usb, p_lsb);
         supp_db = p_lsb - p_usb;
-        $display("61.44M SDR IQ LSB (-3 kHz @ 14.050 MHz): LSB/USB supp = %0.2f dB", supp_db);
+        $display("%0.2fM %s IQ LSB (-3 kHz @ 14.050 MHz): LSB/USB supp = %0.2f dB",
+                 DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR", supp_db);
         if (supp_db < 40.0) begin
             $display("FAIL: Insufficient LSB suppression: %0.2f dB", supp_db);
             $fatal(1);
@@ -288,7 +307,7 @@ module ddc_tx_122m_tb;
             integer seen_lo, seen_hi, tc;
             seen_lo = 0;
             seen_hi = 0;
-            for (tc = 0; tc < 32; tc = tc + 1) begin
+            for (tc = 0; tc < 32 * DAC_MULT; tc = tc + 1) begin
                 @(posedge dac_clk);
                 if (dac_data === 8'h00) seen_lo = seen_lo + 1;
                 if (dac_data === 8'hFF) seen_hi = seen_hi + 1;
@@ -307,7 +326,8 @@ module ddc_tx_122m_tb;
             $fatal(1);
         end
 
-        $display("PASS: 61.44 MSPS SDR half-duplex TX + SPI status readback verified");
+        $display("PASS: %0.2f MSPS %s half-duplex TX + SPI status readback verified",
+                 DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR");
         $finish;
     end
 

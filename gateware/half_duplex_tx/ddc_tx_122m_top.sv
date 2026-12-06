@@ -35,14 +35,19 @@ module ddc_tx_122m_top (
     output wire       led_yellow,
     output wire       led_green
 );
-    /* SB_PLL40_CORE: 30.72 MHz -> 61.44 MHz single global clock.
-       DIVR=0, DIVF=31 (F_VCO = 30.72 * 32 = 983.04 MHz), DIVQ=4 (F_OUT = 61.44 MHz),
-       FILTER_RANGE=3 (26 <= F_PFD = 30.72 MHz < 44).
-       Using PLLOUTCORE -> SB_GB avoids Port B, which shares GBIN1 / Pin 37 where
-       the 30.72 MHz oscillator input enters, and drives the MS9708 DAC at 61.44 MSPS
-       SDR (8.14 ns pulse width and setup/hold margin, first 20m image at 47.39 MHz). */
-    wire            clk_61m_core;
+    /* SB_PLL40_CORE:
+       - Default (verified 61.44 MSPS SDR): DIVQ=4 -> clk_61m = 61.44 MHz.
+       - Experimental (-DDAC_DDR_122M=1, 122.88 MSPS DDR): DIVQ=3 -> clk_122m = 122.88 MHz,
+         divided by 2 in fabric toggle FF -> SB_GB -> clk_61m = 61.44 MHz.
+       Using PLLOUTCORE -> SB_GB avoids Port B, which shares GBIN1 / Pin 37. */
+`ifdef DAC_DDR_122M
+    (* keep *) wire clk_122m;
+    localparam [2:0] PLL_DIVQ = 3'b011;
+`else
+    localparam [2:0] PLL_DIVQ = 3'b100;
+`endif
     (* keep *) wire clk_61m;
+    wire            pll_out_core;
     wire            pll_lock;
 
     SB_PLL40_CORE #(
@@ -55,11 +60,11 @@ module ddc_tx_122m_top (
         .FDA_RELATIVE(4'b0000),
         .DIVR(4'b0000),
         .DIVF(7'b0011111),
-        .DIVQ(3'b100),
+        .DIVQ(PLL_DIVQ),
         .FILTER_RANGE(3'b011)
     ) u_pll (
         .REFERENCECLK   (clk),
-        .PLLOUTCORE     (clk_61m_core),
+        .PLLOUTCORE     (pll_out_core),
         .PLLOUTGLOBAL   (),
         .EXTFEEDBACK    (1'b0),
         .DYNAMICDELAY   (8'd0),
@@ -72,10 +77,27 @@ module ddc_tx_122m_top (
         .SCLK           (1'b0)
     );
 
+`ifdef DAC_DDR_122M
+    SB_GB u_gb_122m (
+        .USER_SIGNAL_TO_GLOBAL_BUFFER(pll_out_core),
+        .GLOBAL_BUFFER_OUTPUT        (clk_122m)
+    );
+
+    reg clk_61m_div = 1'b0;
+    always @(posedge clk_122m) begin
+        clk_61m_div <= ~clk_61m_div;
+    end
+
     SB_GB u_gb_61m (
-        .USER_SIGNAL_TO_GLOBAL_BUFFER(clk_61m_core),
+        .USER_SIGNAL_TO_GLOBAL_BUFFER(clk_61m_div),
         .GLOBAL_BUFFER_OUTPUT        (clk_61m)
     );
+`else
+    SB_GB u_gb_61m (
+        .USER_SIGNAL_TO_GLOBAL_BUFFER(pll_out_core),
+        .GLOBAL_BUFFER_OUTPUT        (clk_61m)
+    );
+`endif
 
     /* Power-on reset held until PLL locks + 255 cycles on clk_61m (registered glitch-free) */
     reg       lock_s1 = 1'b0;
@@ -403,13 +425,42 @@ module ddc_tx_122m_top (
         else
             raw_test_div <= raw_test_div + 3'd1;
     end
-    wire [7:0] dac_out_bus = (tx_en_reg && (tx_mode_reg == 2'd3))
-                           ? {8{raw_test_div[2]}}
-                           : dac_even;
+    wire raw_test_active = tx_en_reg && (tx_mode_reg == 2'd3);
+    wire [7:0] dac_even_bus = raw_test_active ? {8{raw_test_div[2]}} : dac_even;
+    wire [7:0] dac_odd_bus  = raw_test_active ? {8{raw_test_div[2]}} : dac_odd;
 
-    /* Drive MS9708 DAC bus at 61.44 MSPS SDR on posedge clk_61m and clock it on
-       negedge clk_61m (180 deg out of phase: ~8.14 ns setup, hold, and pulse width). */
+    /* MS9708 DAC interface:
+       - Default: 61.44 MSPS SDR (dac_data on posedge clk_61m, dac_clk rising on negedge clk_61m).
+       - DAC_DDR_122M: 122.88 MSPS DDR (dac_data even/odd on posedge/negedge clk_61m; dac_clk rising on
+         posedge clk_122m so clk_61m FF+SB_GB skew gives ~5.9 ns setup and ~2.2 ns hold). */
     genvar bit_idx;
+`ifdef DAC_DDR_122M
+    generate
+        for (bit_idx = 0; bit_idx < 8; bit_idx = bit_idx + 1) begin : gen_dac_ddr
+            SB_IO #(
+                .PIN_TYPE(6'b010000)
+            ) u_dac_data_ddr (
+                .PACKAGE_PIN  (dac_data[bit_idx]),
+                .OUTPUT_CLK   (clk_61m),
+                .CLOCK_ENABLE (1'b1),
+                .OUTPUT_ENABLE(1'b1),
+                .D_OUT_0      (dac_even_bus[bit_idx]),
+                .D_OUT_1      (dac_odd_bus[bit_idx])
+            );
+        end
+    endgenerate
+
+    SB_IO #(
+        .PIN_TYPE(6'b010000)
+    ) dac_clock_driver (
+        .PACKAGE_PIN  (dac_clk),
+        .OUTPUT_CLK   (clk_122m),
+        .CLOCK_ENABLE (1'b1),
+        .OUTPUT_ENABLE(1'b1),
+        .D_OUT_0      (1'b1),
+        .D_OUT_1      (1'b0)
+    );
+`else
     generate
         for (bit_idx = 0; bit_idx < 8; bit_idx = bit_idx + 1) begin : gen_dac_sdr
             SB_IO #(
@@ -419,7 +470,7 @@ module ddc_tx_122m_top (
                 .OUTPUT_CLK   (clk_61m),
                 .CLOCK_ENABLE (1'b1),
                 .OUTPUT_ENABLE(1'b1),
-                .D_OUT_0      (dac_out_bus[bit_idx])
+                .D_OUT_0      (dac_even_bus[bit_idx])
             );
         end
     endgenerate
@@ -434,6 +485,7 @@ module ddc_tx_122m_top (
         .D_OUT_0      (1'b0),
         .D_OUT_1      (1'b1)
     );
+`endif
 
     assign led_green   = ~internal_rst_n;
     assign led_yellow  = ~spi_led_active;
