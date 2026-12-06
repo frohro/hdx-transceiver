@@ -1,0 +1,9 @@
+{
+  "name": "hdx-transceiver",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node dev-server.mjs",
+    "build": "echo 'No web build required'"
+  }
+}
