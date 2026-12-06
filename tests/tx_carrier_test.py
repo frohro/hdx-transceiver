@@ -5,6 +5,7 @@ Keys the transmitter at 14.050 MHz and holds CDC DTR high until stopped.
 """
 
 import argparse
+import re
 import sys
 import time
 import serial
@@ -38,6 +39,50 @@ def send_cmd(ser: serial.Serial, cmd: str) -> list[str]:
             raise RuntimeError(f"Command '{cmd}' failed: {line}")
         lines.append(line)
     raise TimeoutError(f"Timed out waiting for OK on command '{cmd}' (got: {lines})")
+
+
+def print_fpga_status(debug_line: str, expected_gain: int) -> None:
+    match = re.search(r"\bfpga_stat=([0-9a-fA-F]{8})\b", debug_line)
+    if not match:
+        return
+    stat = int(match.group(1), 16)
+    sig = (stat >> 24) & 0xFF
+    if sig != 0xA5:
+        print(
+            f"[WARN] FPGA SPI status readback invalid (fpga_stat=0x{stat:08x}); "
+            "SPI MISO/MOSI or FPGA image may not be responding.",
+            file=sys.stderr,
+        )
+        return
+    spi_cnt = (stat >> 16) & 0xFF
+    tx_gain = (stat >> 8) & 0xFF
+    pll_lock = (stat >> 7) & 1
+    rst_n = (stat >> 6) & 1
+    fcw_nz = (stat >> 5) & 1
+    rf_active = (stat >> 4) & 1
+    cw_key = (stat >> 3) & 1
+    tx_mode = (stat >> 1) & 3
+    tx_en = stat & 1
+    print(
+        f"FPGA_STAT:   sig=0x{sig:02x} spi_cnt={spi_cnt} pll={pll_lock} rst_n={rst_n} "
+        f"fcw_nz={fcw_nz} rf_active={rf_active} tx_en={tx_en} mode={tx_mode} "
+        f"cw_key={cw_key} gain={tx_gain}"
+    )
+    problems = []
+    if not pll_lock:
+        problems.append("PLL not locked (check 30.72 MHz osc / CRAM)")
+    if not rst_n:
+        problems.append("POR reset held low")
+    if not fcw_nz:
+        problems.append("NCO tuning word is 0")
+    if not tx_en:
+        problems.append("tx_enable=0")
+    if not rf_active:
+        problems.append("rf_active=0 (TX modulator clamped)")
+    if tx_gain != expected_gain:
+        problems.append(f"FPGA tx_gain={tx_gain} != expected {expected_gain}")
+    if problems:
+        print(f"[WARN] FPGA status flags issue: {'; '.join(problems)}", file=sys.stderr)
 
 
 def main():
@@ -96,11 +141,14 @@ def main():
         if args.mode == "cw":
             send_cmd(ser, "CWKEY,1")
 
-        # 4. Print firmware DEBUG state so you can verify tx=1, GPIO 28=0, etc.
+        # 4. Print firmware DEBUG state and decoded FPGA SPI readback
         for line in send_cmd(ser, "DEBUG"):
             print("DEBUG:      ", line)
+            print_fpga_status(line, args.gain)
 
-        print("\n>>> Carrier is ON. Press ENTER (or Ctrl+C) to turn carrier OFF... <<<")
+        print("\nCheck LEDs & scope: Pico LED=SOLID, FPGA GREEN=ON, RED=ON; "
+              "probe AWG_OUT (direct DAC) vs SDR_ANT (needs TX Pre-Sandbox + Band Sandbox).")
+        print(">>> Carrier is ON. Press ENTER (or Ctrl+C) to turn carrier OFF... <<<")
         input()
 
     except KeyboardInterrupt:

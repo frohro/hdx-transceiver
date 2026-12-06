@@ -1,0 +1,5 @@
+{
+  "name": "HDX Transceiver Workbench",
+  "description": "Interactive DSP simulator, RP2040 CDC command console, and SPI protocol analyzer for the Pico Dev-iCE 122.88 MSPS HF DDC/DUC SDR transceiver.",
+  "requestFramePermissions": []
+}

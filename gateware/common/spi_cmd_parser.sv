@@ -5,6 +5,7 @@ module spi_cmd_parser (
     input  wire        spi_csn,
     input  wire        spi_mosi,
     output wire        spi_miso,
+    input  wire [31:0] status_word,
     output reg         cmd_freq_valid,
     output reg [31:0]  cmd_freq_val,
     output reg         cmd_rate_valid,
@@ -25,6 +26,7 @@ module spi_cmd_parser (
     localparam [7:0] PAYLOAD_LENGTH = 8'h04;
     localparam [7:0] CMD_SET_FREQUENCY = 8'h01;
     localparam [7:0] CMD_SET_SAMPLE_RATE = 8'h02;
+    localparam [7:0] CMD_GET_STATUS = 8'h03;
     localparam [7:0] CMD_CLEAR_OTR = 8'h04;
     localparam [7:0] CMD_SET_TX_CTRL = 8'h05;
     localparam [7:0] CMD_SET_TX_GAIN = 8'h06;
@@ -37,6 +39,9 @@ module spi_cmd_parser (
     reg frame_done = 1'b0;
     reg [7:0] spi_command = 8'h00;
     reg [31:0] spi_value = 32'h00000000;
+    reg        miso_armed = 1'b0;
+    reg [31:0] miso_latch = 32'h00000000;
+    reg        spi_miso_r = 1'b0;
     reg [7:0] shadow_command = 8'h00;
     reg [31:0] shadow_value = 32'h00000000;
     reg spi_commit_toggle = 1'b0;
@@ -58,7 +63,7 @@ module spi_cmd_parser (
     wire [7:0] received_byte = {spi_shift[6:0], spi_mosi};
     wire parser_reset_n = reset_n && !spi_csn;
 
-    assign spi_miso = 1'b0;
+    assign spi_miso = spi_miso_r;
 
     always @(posedge spi_sck or negedge parser_reset_n) begin
         if (!parser_reset_n) begin
@@ -69,6 +74,8 @@ module spi_cmd_parser (
             frame_done <= 1'b0;
             spi_command <= 8'h00;
             spi_value <= 32'h00000000;
+            miso_armed <= 1'b0;
+            miso_latch <= 32'h00000000;
         end else if (!frame_done) begin
             spi_shift <= received_byte;
 
@@ -88,6 +95,10 @@ module spi_cmd_parser (
                     3'd3: begin
                         if (received_byte != PAYLOAD_LENGTH)
                             frame_ok <= 1'b0;
+                        else if (frame_ok && spi_command == CMD_GET_STATUS) begin
+                            miso_armed <= 1'b1;
+                            miso_latch <= status_word;
+                        end
                     end
                     3'd4: begin
                         spi_value[7:0] <= received_byte;
@@ -113,6 +124,17 @@ module spi_cmd_parser (
             end else begin
                 bit_count <= bit_count + 3'd1;
             end
+        end
+    end
+
+    /* Drive spi_miso on falling spi_sck edges for clean SPI Mode 0 sampling on rising spi_sck */
+    always @(negedge spi_sck or negedge parser_reset_n) begin
+        if (!parser_reset_n) begin
+            spi_miso_r <= 1'b0;
+        end else if (miso_armed && byte_count[2]) begin
+            spi_miso_r <= miso_latch[{byte_count[1:0], ~bit_count}];
+        end else begin
+            spi_miso_r <= 1'b0;
         end
     end
 

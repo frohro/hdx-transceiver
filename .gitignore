@@ -7,6 +7,6 @@
 *.elf
 *.asc
 *.log
+/firmware/bitstreams/ddc_sdr_tx_122m.bin
 node_modules/
 dist/
-/firmware/bitstreams/ddc_sdr_tx_122m.bin

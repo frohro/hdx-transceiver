@@ -30,7 +30,8 @@ module SB_IO #(
             q1 <= D_OUT_1;
     end
 
-    assign PACKAGE_PIN = OUTPUT_ENABLE ? (OUTPUT_CLK ? q0 : q1) : 1'bz;
+    wire out_val = (PIN_TYPE[5:2] == 4'b0101) ? q0 : (OUTPUT_CLK ? q0 : q1);
+    assign PACKAGE_PIN = OUTPUT_ENABLE ? out_val : 1'bz;
 endmodule
 
 module SB_PLL40_CORE #(
@@ -59,15 +60,16 @@ module SB_PLL40_CORE #(
     input  wire       SDI,
     input  wire       SCLK
 );
-    reg clk_4x = 1'b0;
+    localparam real OUT_MHZ = (30.72 * (DIVF + 1)) / ((DIVR + 1) * (1 << DIVQ));
+    reg clk_pll = 1'b0;
     reg [2:0] ref_edges = 3'd0;
 
     initial begin
         LOCK = 1'b0;
     end
 
-    /* Synthesize 122.88 MHz (4x) locked to 30.72 MHz ref */
-    always #(1000.0 / (2.0 * 122.88)) clk_4x = ~clk_4x;
+    /* Synthesize VCO / 2^DIVQ locked to 30.72 MHz ref */
+    always #(1000.0 / (2.0 * OUT_MHZ)) clk_pll = ~clk_pll;
 
     always @(posedge REFERENCECLK or negedge RESETB) begin
         if (!RESETB) begin
@@ -80,7 +82,7 @@ module SB_PLL40_CORE #(
         end
     end
 
-    assign PLLOUTCORE   = BYPASS ? REFERENCECLK : clk_4x;
+    assign PLLOUTCORE   = BYPASS ? REFERENCECLK : clk_pll;
     assign PLLOUTGLOBAL = PLLOUTCORE;
     assign SDO          = 1'b0;
 endmodule
@@ -155,21 +157,32 @@ module ddc_tx_122m_tb;
         end
     end
 
-    task spi_send_cmd(input [7:0] cmd, input [31:0] val);
+    task spi_send_cmd_read(input [7:0] cmd, input [31:0] val, output [31:0] rx_val);
         reg [63:0] frame;
+        reg [63:0] rx_frame;
         integer i;
         begin
             frame = {8'hD5, 8'h01, cmd, 8'h04,
                      val[7:0], val[15:8], val[23:16], val[31:24]};
+            rx_frame = 64'd0;
             spi_cs = 1'b0;
             #40;
             for (i = 63; i >= 0; i = i - 1) begin
                 spi_mosi = frame[i];
                 #40 spi_sck = 1'b1;
-                #40 spi_sck = 1'b0;
+                #1  rx_frame[i] = spi_miso;
+                #39 spi_sck = 1'b0;
             end
             #40 spi_cs = 1'b1;
+            rx_val = {rx_frame[7:0], rx_frame[15:8], rx_frame[23:16], rx_frame[31:24]};
             #300;
+        end
+    endtask
+
+    task spi_send_cmd(input [7:0] cmd, input [31:0] val);
+        reg [31:0] unused_rx;
+        begin
+            spi_send_cmd_read(cmd, val, unused_rx);
         end
     endtask
 
@@ -189,7 +202,7 @@ module ddc_tx_122m_tb;
             acc2_i = 0.0; acc2_q = 0.0;
             for (k = 0; k < num_dac_clks; k = k + 1) begin
                 @(posedge dac_clk);
-                t_sec = k / 122880000.0;
+                t_sec = k / 61440000.0;
                 v = ($itor(dac_data) - 128.0);
                 ph1 = 2.0 * 3.141592653589793 * f1_hz * t_sec;
                 ph2 = 2.0 * 3.141592653589793 * f2_hz * t_sec;
@@ -206,6 +219,7 @@ module ddc_tx_122m_tb;
     endtask
 
     real p_main, p_img, p_usb, p_lsb, supp_db;
+    reg [31:0] status_read;
     integer idx;
 
     /* 14.050 MHz encoded in standard 30.72 MHz FCW:
@@ -224,14 +238,23 @@ module ddc_tx_122m_tb;
             $fatal(1);
         end
 
-        /* 1. Verify 20m TONE @ 14.050 MHz: strong 14.050 MHz, NO 16.670 MHz alias! */
+        /* 1. Verify 20m TONE @ 14.050 MHz & SPI CMD_GET_STATUS MISO readback */
         spi_send_cmd(8'h01, FCW_14050);
         spi_send_cmd(8'h06, 32'd255);
         spi_send_cmd(8'h05, 32'd5); /* tx_enable=1, tx_mode=2 (TONE) */
 
         #20000;
+        spi_send_cmd_read(8'h03, 32'd0, status_read);
+        $display("SPI CMD_GET_STATUS = 0x%08h", status_read);
+        if (status_read[31:24] !== 8'hA5 || status_read[7:4] !== 4'b1111 ||
+            status_read[2:0] !== 3'b101 || status_read[15:8] !== 8'd255 ||
+            status_read[23:16] < 8'd3) begin
+            $display("FAIL: Unexpected SPI status readback 0x%08h", status_read);
+            $fatal(1);
+        end
+
         measure_tone_dbfs(4096, 14050000.0, 16670000.0, p_main, p_img);
-        $display("122.88M TONE @ 14.050 MHz: carrier=%0.2f dBFS, old 16.67 MHz image=%0.2f dBFS",
+        $display("61.44M SDR TONE @ 14.050 MHz: carrier=%0.2f dBFS, old 16.67 MHz image=%0.2f dBFS",
                  p_main, p_img);
         if (p_main < -3.0 || p_img > -40.0) begin
             $display("FAIL: Expected strong 14.050 MHz and suppressed 16.670 MHz");
@@ -241,9 +264,9 @@ module ddc_tx_122m_tb;
         /* 2. Verify 48 kHz IQ USB (+3 kHz) & LSB (-3 kHz) modulation @ 14.050 MHz */
         spi_send_cmd(8'h05, 32'd1); /* tx_enable=1, tx_mode=0 (IQ) */
         #400000;
-        measure_tone_dbfs(122880, 14053000.0, 14047000.0, p_usb, p_lsb);
+        measure_tone_dbfs(61440, 14053000.0, 14047000.0, p_usb, p_lsb);
         supp_db = p_usb - p_lsb;
-        $display("122.88M IQ USB (+3 kHz @ 14.050 MHz): USB/LSB supp = %0.2f dB", supp_db);
+        $display("61.44M SDR IQ USB (+3 kHz @ 14.050 MHz): USB/LSB supp = %0.2f dB", supp_db);
         if (supp_db < 40.0) begin
             $display("FAIL: Insufficient USB suppression: %0.2f dB", supp_db);
             $fatal(1);
@@ -251,9 +274,9 @@ module ddc_tx_122m_tb;
 
         lsb_mode = 1'b1;
         #400000;
-        measure_tone_dbfs(122880, 14053000.0, 14047000.0, p_usb, p_lsb);
+        measure_tone_dbfs(61440, 14053000.0, 14047000.0, p_usb, p_lsb);
         supp_db = p_lsb - p_usb;
-        $display("122.88M IQ LSB (-3 kHz @ 14.050 MHz): LSB/USB supp = %0.2f dB", supp_db);
+        $display("61.44M SDR IQ LSB (-3 kHz @ 14.050 MHz): LSB/USB supp = %0.2f dB", supp_db);
         if (supp_db < 40.0) begin
             $display("FAIL: Insufficient LSB suppression: %0.2f dB", supp_db);
             $fatal(1);
@@ -267,7 +290,7 @@ module ddc_tx_122m_tb;
             $fatal(1);
         end
 
-        $display("PASS: 122.88 MSPS half-duplex TX verified (14.050 MHz image-free + USB/LSB)");
+        $display("PASS: 61.44 MSPS SDR half-duplex TX + SPI status readback verified");
         $finish;
     end
 

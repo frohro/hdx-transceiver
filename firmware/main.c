@@ -50,7 +50,7 @@
 #define DDC_PGA_GPIO_BASE 8
 #define DDC_PGA_GPIO_COUNT 4
 #define DDC_DEFAULT_SAMPLE_RATE 48000u
-#define DDC_RUNTIME_SPI_BAUD_HZ 10000000u
+#define DDC_RUNTIME_SPI_BAUD_HZ 4000000u
 #define DDC_MAX_WORDS_PER_BUFFER 192u
 #define DDC_AUDIO_CAPTURE_INTERFACE 3u
 #define DDC_AUDIO_PLAYBACK_INTERFACE 4u
@@ -607,8 +607,10 @@ static bool fpga_runtime_init(void)
 
     ice_spi_init_cs_pin(FPGA_DATA.bus.CS_cram, false);
     runtime_spi_ready = ice_spi_init(FPGA_DATA.bus);
-    if (runtime_spi_ready)
+    if (runtime_spi_ready) {
+        spi_set_format(FPGA_DATA.bus.peripheral, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
         spi_set_baudrate(FPGA_DATA.bus.peripheral, DDC_RUNTIME_SPI_BAUD_HZ);
+    }
     return runtime_spi_ready;
 }
 
@@ -624,6 +626,24 @@ static bool fpga_write_command(uint8_t command, uint32_t value)
     ice_spi_chip_select(FPGA_DATA.bus.CS_cram);
     ice_spi_write_blocking(frame, sizeof(frame));
     ice_spi_chip_deselect(FPGA_DATA.bus.CS_cram);
+    return true;
+}
+
+static bool fpga_read_status(uint32_t *status_out)
+{
+    uint8_t tx[DDC_FPGA_FRAME_HEADER_LEN + 4u];
+    uint8_t rx[DDC_FPGA_FRAME_HEADER_LEN + 4u];
+
+    if (status_out == NULL || !runtime_spi_ready) {
+        return false;
+    }
+
+    ddc_make_u32_command(tx, DDC_FPGA_CMD_GET_STATUS, 0u);
+    memset(rx, 0, sizeof(rx));
+    ice_spi_chip_select(FPGA_DATA.bus.CS_cram);
+    spi_write_read_blocking(FPGA_DATA.bus.peripheral, tx, rx, sizeof(tx));
+    ice_spi_chip_deselect(FPGA_DATA.bus.CS_cram);
+    *status_out = ddc_get_le32(&rx[DDC_FPGA_FRAME_HEADER_LEN]);
     return true;
 }
 
@@ -754,6 +774,8 @@ static bool restore_fpga_runtime(void)
         return false;
     }
 
+    /* Allow FPGA PLL lock and 255-cycle POR (internal_rst_n) to settle. */
+    sleep_ms(2);
     fpga_ready = true;
     fpga_set_sample_rate(sample_rate);
     if (last_frequency_hz != 0u) {
@@ -928,6 +950,8 @@ static bool ptt_set(bool enable)
                 }
                 return false;
             }
+            /* Allow FPGA PLL lock and 255-cycle POR (internal_rst_n) to settle. */
+            sleep_ms(2);
             fpga_ready = true;
             active_fpga_image = DDC_FPGA_IMAGE_TX;
             fpga_set_sample_rate(sample_rate);
@@ -968,6 +992,8 @@ static bool ptt_set(bool enable)
             active_fpga_image = DDC_FPGA_IMAGE_DFU;
             return false;
         }
+        /* Allow FPGA PLL lock and 255-cycle POR (internal_rst_n) to settle. */
+        sleep_ms(2);
         fpga_ready = true;
         active_fpga_image = DDC_FPGA_IMAGE_RX;
         fpga_set_sample_rate(sample_rate);
@@ -1346,17 +1372,22 @@ static void handle_line(const char *line, uint8_t length)
 #else
         unsigned long rx_crc = 0ul;
 #endif
+        uint32_t fpga_stat = 0u;
+        if (fpga_ready && runtime_spi_ready) {
+            fpga_read_status(&fpga_stat);
+        }
         snprintf(reply, sizeof(reply),
                  "DEBUG: ready=%d, img=%s, rx_crc=%08lx, opmode=%s, cap_alt=%d, play_alt=%d, tx=%d, "
                  "tx_mode=%s, tx_gain=%u, tx_to=%lu, freq=%lu, txfreq=%lu, "
-                 "tx_cnt=%lu, tx_uf=%lu, g13=%d, g14=%d, g15=%d, g16=%d, g28=%d, ref=%d, wdog=%d\r\nOK\r\n",
+                 "tx_cnt=%lu, tx_uf=%lu, g13=%d, g14=%d, g15=%d, g16=%d, g28=%d, ref=%d, wdog=%d, fpga_stat=%08lx\r\nOK\r\n",
                  fpga_ready, fpga_image_name(active_fpga_image), rx_crc, op_mode_name(op_mode),
                  capture_alt, playback_alt, ptt_active ? 1 : 0,
                  tx_mode_name(tx_mode), tx_gain, (unsigned long)tx_timeout_ms,
                  (unsigned long)last_frequency_hz, (unsigned long)tx_frequency_hz,
                  (unsigned long)tx_dma_completions, (unsigned long)tx_underflows,
                  gpio_get(13), gpio_get(14), gpio_get(15), gpio_get(16),
-                 gpio_get(DDC_TR_PIN), gpio_get(DDC_REF_PIN), hw_watchdog_reset ? 1 : 0);
+                 gpio_get(DDC_TR_PIN), gpio_get(DDC_REF_PIN), hw_watchdog_reset ? 1 : 0,
+                 (unsigned long)fpga_stat);
         cdc_write(reply);
         return;
     }
@@ -1798,5 +1829,12 @@ int main(void)
         audio_task();
         tx_task();
         tx_watchdog_task();
+
+        {
+            uint32_t period_ms = fpga_ready ? 1000u : 200u;
+            bool led_on = ptt_active ||
+                          (((uint32_t)(time_us_64() / 1000u) % period_ms) < (period_ms / 2u));
+            gpio_put(25, led_on ? 1 : 0);
+        }
     }
 }

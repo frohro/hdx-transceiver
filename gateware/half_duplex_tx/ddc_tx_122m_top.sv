@@ -2,15 +2,15 @@
 
 //=============================================================================
 // Module: ddc_tx_122m_top
-// Description: Half-Duplex 122.88 MSPS DUC Transmitter for Dev-iCE iCE40UP5K-SG48.
+// Description: Half-Duplex 61.44 MSPS SDR DUC Transmitter for Dev-iCE iCE40UP5K-SG48.
 //              Uses tx_122m.pcf (Pin 35 / adc_data[7] omitted to unlock the
-//              UP5K PLL) and SB_PLL40_2F_CORE:
+//              UP5K PLL) and SB_PLL40_CORE:
 //                - clk (Pin 37, 30.720 MHz) -> REFERENCECLK ONLY
-//                - PLLOUTGLOBALA = 122.880 MHz -> SB_IO DDR dac_clk (0 LUTs)
-//                - PLLOUTGLOBALB =  61.440 MHz -> Single global fabric clock
-//              Generates dual even/odd DAC bytes per 61.44 MHz cycle and outputs
-//              them at 122.88 MSPS via SB_IO DDR on dac_data[7:0], pushing the
-//              20m (14.050 MHz) first Nyquist image from 16.67 MHz up to 108.83 MHz.
+//                - PLLOUTCORE -> SB_GB -> clk_61m (61.440 MHz) single global clock
+//              Drives the MS9708 DAC at 61.44 MSPS SDR via registered SB_IO on
+//              dac_data[7:0] (posedge clk_61m) and inverted-phase SB_IO DDR clock
+//              on dac_clk (negedge clk_61m rising edge: 8.14 ns setup/hold/PW),
+//              pushing the 20m (14.050 MHz) first Nyquist image up to 47.39 MHz.
 //=============================================================================
 
 module ddc_tx_122m_top (
@@ -35,13 +35,13 @@ module ddc_tx_122m_top (
     output wire       led_yellow,
     output wire       led_green
 );
-    /* SB_PLL40_CORE: 30.72 MHz -> 122.88 MHz single output (Port A only).
-       DIVR=0, DIVF=31 (F_VCO = 30.72 * 32 = 983.04 MHz), DIVQ=3 (F_OUT = 122.88 MHz),
+    /* SB_PLL40_CORE: 30.72 MHz -> 61.44 MHz single global clock.
+       DIVR=0, DIVF=31 (F_VCO = 30.72 * 32 = 983.04 MHz), DIVQ=4 (F_OUT = 61.44 MHz),
        FILTER_RANGE=3 (26 <= F_PFD = 30.72 MHz < 44).
-       Using single-output SB_PLL40_CORE (PLLOUTCORE -> SB_GB) avoids Port B,
-       which shares GBIN1 / Pin 37 where the 30.72 MHz oscillator input enters. */
-    wire            clk_122m_core;
-    (* keep *) wire clk_122m;
+       Using PLLOUTCORE -> SB_GB avoids Port B, which shares GBIN1 / Pin 37 where
+       the 30.72 MHz oscillator input enters, and drives the MS9708 DAC at 61.44 MSPS
+       SDR (8.14 ns pulse width and setup/hold margin, first 20m image at 47.39 MHz). */
+    wire            clk_61m_core;
     (* keep *) wire clk_61m;
     wire            pll_lock;
 
@@ -55,11 +55,11 @@ module ddc_tx_122m_top (
         .FDA_RELATIVE(4'b0000),
         .DIVR(4'b0000),
         .DIVF(7'b0011111),
-        .DIVQ(3'b011),
+        .DIVQ(3'b100),
         .FILTER_RANGE(3'b011)
     ) u_pll (
         .REFERENCECLK   (clk),
-        .PLLOUTCORE     (clk_122m_core),
+        .PLLOUTCORE     (clk_61m_core),
         .PLLOUTGLOBAL   (),
         .EXTFEEDBACK    (1'b0),
         .DYNAMICDELAY   (8'd0),
@@ -72,18 +72,8 @@ module ddc_tx_122m_top (
         .SCLK           (1'b0)
     );
 
-    SB_GB u_gb_122m (
-        .USER_SIGNAL_TO_GLOBAL_BUFFER(clk_122m_core),
-        .GLOBAL_BUFFER_OUTPUT        (clk_122m)
-    );
-
-    /* Divide 122.88 MHz by 2 for 61.44 MHz global fabric clock */
-    reg clk_61m_div = 1'b0;
-    always @(posedge clk_122m)
-        clk_61m_div <= ~clk_61m_div;
-
     SB_GB u_gb_61m (
-        .USER_SIGNAL_TO_GLOBAL_BUFFER(clk_61m_div),
+        .USER_SIGNAL_TO_GLOBAL_BUFFER(clk_61m_core),
         .GLOBAL_BUFFER_OUTPUT        (clk_61m)
     );
 
@@ -151,6 +141,9 @@ module ddc_tx_122m_top (
     reg        spi_led_cnt_zero_r = 1'b0;
     reg        spi_led_active     = 1'b0;
 
+    reg [7:0]  spi_rx_count       = 8'd0;
+    reg [31:0] fpga_status_word   = 32'hA500FF00;
+
     always @(posedge clk_61m or negedge internal_rst_n) begin
         if (!internal_rst_n) begin
             rate_select_reg    <= 1'b0;
@@ -169,6 +162,7 @@ module ddc_tx_122m_top (
             cw_key_reg         <= 1'b0;
             tx_gain_reg        <= 8'hFF;
             spi_trig_r         <= 1'b0;
+            spi_rx_count       <= 8'd0;
             spi_led_pre        <= 12'd0;
             spi_led_pre_zero_r <= 1'b0;
             spi_led_cnt        <= 13'd0;
@@ -201,6 +195,7 @@ module ddc_tx_122m_top (
                           cmd_tx_ctrl_valid || cmd_tx_gain_valid;
 
             if (spi_trig_r) begin
+                spi_rx_count       <= spi_rx_count + 8'd1;
                 spi_led_pre        <= 12'hFFF;
                 spi_led_pre_zero_r <= 1'b0;
                 spi_led_cnt        <= 13'h1FFF;
@@ -232,6 +227,7 @@ module ddc_tx_122m_top (
         .spi_csn           (spi_cs),
         .spi_mosi          (spi_mosi),
         .spi_miso          (spi_miso),
+        .status_word       (fpga_status_word),
         .cmd_freq_valid    (cmd_freq_valid),
         .cmd_freq_val      (cmd_freq_val),
         .cmd_rate_valid    (cmd_rate_valid),
@@ -372,45 +368,58 @@ module ddc_tx_122m_top (
         .rf_active    (rf_active)
     );
 
-    /* Hold odd byte by 1 clk_61m cycle so SB_IO D_OUT_0 (rising clk_61m) and
-       SB_IO D_OUT_1 (falling clk_61m) serialize exact (even, odd) pairs at 122.88 MSPS */
-    reg [7:0] dac_odd_d1 = 8'h80;
+    /* Registered FPGA status word for CMD_GET_STATUS (0x03) SPI readback */
+    reg active_fcw_nz_lo = 1'b0;
+    reg active_fcw_nz_hi = 1'b0;
     always @(posedge clk_61m or negedge internal_rst_n) begin
-        if (!internal_rst_n)
-            dac_odd_d1 <= 8'h80;
-        else
-            dac_odd_d1 <= dac_odd;
+        if (!internal_rst_n) begin
+            active_fcw_nz_lo <= 1'b0;
+            active_fcw_nz_hi <= 1'b0;
+            fpga_status_word <= 32'hA500FF00;
+        end else begin
+            active_fcw_nz_lo <= |active_tx_fcw[15:0];
+            active_fcw_nz_hi <= |active_tx_fcw[31:16];
+            fpga_status_word <= {
+                8'hA5,
+                spi_rx_count,
+                tx_gain_reg,
+                lock_s2,
+                internal_rst_n,
+                (active_fcw_nz_lo || active_fcw_nz_hi),
+                rf_active,
+                cw_key_reg,
+                tx_mode_reg,
+                tx_en_reg
+            };
+        end
     end
 
+    /* Drive MS9708 DAC bus at 61.44 MSPS SDR on posedge clk_61m and clock it on
+       negedge clk_61m (180 deg out of phase: ~8.14 ns setup, hold, and pulse width). */
     genvar bit_idx;
     generate
-        for (bit_idx = 0; bit_idx < 8; bit_idx = bit_idx + 1) begin : gen_dac_ddr
+        for (bit_idx = 0; bit_idx < 8; bit_idx = bit_idx + 1) begin : gen_dac_sdr
             SB_IO #(
-                .PIN_TYPE(6'b010000)
-            ) u_dac_data_ddr (
+                .PIN_TYPE(6'b010100)
+            ) u_dac_data_sdr (
                 .PACKAGE_PIN  (dac_data[bit_idx]),
                 .OUTPUT_CLK   (clk_61m),
                 .CLOCK_ENABLE (1'b1),
                 .OUTPUT_ENABLE(1'b1),
-                .D_OUT_0      (dac_even[bit_idx]),
-                .D_OUT_1      (dac_odd_d1[bit_idx])
+                .D_OUT_0      (dac_even[bit_idx])
             );
         end
     endgenerate
 
-    /* Drive MS9708 DAC clock at 122.88 MHz with rising edge on posedge clk_122m.
-       With clk_61m delayed ~2.2 ns after posedge clk_122m (divider FF + SB_GB),
-       rising dac_clk at T=8.14 ns gives ~5.9 ns setup and ~2.2 ns hold margin
-       (MS9708 requires >= 2.0 ns setup and >= 1.5 ns hold). */
     SB_IO #(
         .PIN_TYPE(6'b010000)
     ) dac_clock_driver (
         .PACKAGE_PIN  (dac_clk),
-        .OUTPUT_CLK   (clk_122m),
+        .OUTPUT_CLK   (clk_61m),
         .CLOCK_ENABLE (1'b1),
         .OUTPUT_ENABLE(1'b1),
-        .D_OUT_0      (1'b1),
-        .D_OUT_1      (1'b0)
+        .D_OUT_0      (1'b0),
+        .D_OUT_1      (1'b1)
     );
 
     assign led_green   = ~internal_rst_n;

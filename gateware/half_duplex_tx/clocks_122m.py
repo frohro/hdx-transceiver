@@ -1,6 +1,6 @@
-# nextpnr-ice40 --pre-pack clock constraints for the 122.88 MHz half-duplex TX core.
-# Constrains PLLOUTGLOBALA (clk_122m = 122.88 MHz), PLLOUTGLOBALB (clk_61m = 61.44 MHz),
-# input reference clock (clk = 30.72 MHz), and runtime SPI clock (spi_sck = 16.0 MHz).
+# nextpnr-ice40 --pre-pack clock constraints for the half-duplex TX core.
+# Constrains PLL global clock (clk_61m = 61.44 MHz), input reference clock
+# (clk = 30.72 MHz), and runtime SPI clock (spi_sck = 16.0 MHz).
 
 for net_name, _net in ctx.nets:
     if net_name in ("clk", "clk_30m"):
