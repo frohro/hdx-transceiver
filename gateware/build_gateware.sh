@@ -34,8 +34,10 @@ if [[ "${DAC_DDR_122M}" == "1" ]]; then
     VLOG_DEFS+=("-DDAC_DDR_122M=1")
     IVLOG_DEFS+=("-DDAC_DDR_122M=1")
     MODE_DESC="122.88 MSPS DDR"
+    BITSTREAM_NAME="ddc_sdr_tx_122m"
 else
     MODE_DESC="61.44 MSPS SDR"
+    BITSTREAM_NAME="ddc_sdr_tx_61m"
 fi
 
 build_image_opts() {
@@ -63,9 +65,6 @@ build_image_opts() {
         --log "${OUT_DIR}/${name}_pnr.log"
     icepack "${OUT_DIR}/${name}.asc" "${OUT_DIR}/${name}.bin"
     echo "Packed: ${OUT_DIR}/${name}.bin"
-    if [[ "${DAC_DDR_122M}" != "1" ]]; then
-        cp -f "${OUT_DIR}/${name}.bin" "${OUT_DIR}/ddc_sdr_tx_61m.bin"
-    fi
 }
 
 sim_tb() {
@@ -81,10 +80,10 @@ sim_tb() {
 cd "${COMMON}" # ensures $readmemh("nco_*.mem") resolves in simulation & synthesis
 
 case "${TARGET}" in
-    all|sim|synth|tx_122m|all_122m_ddr|sim_122m_ddr|synth_122m_ddr|tx_122m_ddr)
+    all|sim|synth|tx_61m|tx_122m|all_122m_ddr|sim_122m_ddr|synth_122m_ddr|tx_122m_ddr)
         ;;
     *)
-        echo "Usage: $0 [all|sim|synth|tx_122m|all_122m_ddr|sim_122m_ddr|synth_122m_ddr|tx_122m_ddr]" >&2
+        echo "Usage: $0 [all|sim|synth|tx_61m|tx_122m|all_122m_ddr|sim_122m_ddr|synth_122m_ddr|tx_122m_ddr]" >&2
         exit 2
         ;;
 esac
@@ -99,8 +98,8 @@ if [[ "${TARGET}" == "sim" || "${TARGET}" == "all" || "${TARGET}" == "sim_122m_d
         "${ROOT_DIR}/half_duplex_tx/ddc_tx_122m_top.sv"
 fi
 
-if [[ "${TARGET}" == "tx_122m" || "${TARGET}" == "synth" || "${TARGET}" == "all" || "${TARGET}" == "tx_122m_ddr" || "${TARGET}" == "synth_122m_ddr" || "${TARGET}" == "all_122m_ddr" ]]; then
-    build_image_opts "ddc_sdr_tx_122m" "ddc_tx_122m_top" \
+if [[ "${TARGET}" == "tx_61m" || "${TARGET}" == "tx_122m" || "${TARGET}" == "synth" || "${TARGET}" == "all" || "${TARGET}" == "tx_122m_ddr" || "${TARGET}" == "synth_122m_ddr" || "${TARGET}" == "all_122m_ddr" ]]; then
+    build_image_opts "${BITSTREAM_NAME}" "ddc_tx_122m_top" \
         "${COMMON}/tx_122m.pcf" "61.44" "${ROOT_DIR}/half_duplex_tx/clocks_122m.py" \
         "${COMMON}/spi_cmd_parser.sv" \
         "${ROOT_DIR}/half_duplex_tx/tx_61m_datapath.sv" \

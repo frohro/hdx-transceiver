@@ -425,16 +425,31 @@ module ddc_tx_122m_top (
         else
             raw_test_div <= raw_test_div + 3'd1;
     end
-    wire raw_test_active = tx_en_reg && (tx_mode_reg == 2'd3);
-    wire [7:0] dac_even_bus = raw_test_active ? {8{raw_test_div[2]}} : dac_even;
-    wire [7:0] dac_odd_bus  = raw_test_active ? {8{raw_test_div[2]}} : dac_odd;
+    reg raw_test_active_r = 1'b0;
+    always @(posedge clk_61m or negedge internal_rst_n) begin
+        if (!internal_rst_n)
+            raw_test_active_r <= 1'b0;
+        else
+            raw_test_active_r <= tx_en_reg && (tx_mode_reg == 2'd3);
+    end
+    wire [7:0] dac_even_bus = raw_test_active_r ? {8{raw_test_div[2]}} : dac_even;
+    wire [7:0] dac_odd_bus  = raw_test_active_r ? {8{raw_test_div[2]}} : dac_odd;
 
     /* MS9708 DAC interface:
        - Default: 61.44 MSPS SDR (dac_data on posedge clk_61m, dac_clk rising on negedge clk_61m).
-       - DAC_DDR_122M: 122.88 MSPS DDR (dac_data even/odd on posedge/negedge clk_61m; dac_clk rising on
+       - DAC_DDR_122M: 122.88 MSPS DDR (dac_data even on posedge clk_61m, dac_odd_d1 on negedge clk_61m
+         so even[k] & odd[k] pair cleanly with 0 LUTs on the 8.14 ns half-cycle; dac_clk rises on
          posedge clk_122m so clk_61m FF+SB_GB skew gives ~5.9 ns setup and ~2.2 ns hold). */
     genvar bit_idx;
 `ifdef DAC_DDR_122M
+    reg [7:0] dac_odd_d1 = 8'h80;
+    always @(posedge clk_61m or negedge internal_rst_n) begin
+        if (!internal_rst_n)
+            dac_odd_d1 <= 8'h80;
+        else
+            dac_odd_d1 <= dac_odd_bus;
+    end
+
     generate
         for (bit_idx = 0; bit_idx < 8; bit_idx = bit_idx + 1) begin : gen_dac_ddr
             SB_IO #(
@@ -445,7 +460,7 @@ module ddc_tx_122m_top (
                 .CLOCK_ENABLE (1'b1),
                 .OUTPUT_ENABLE(1'b1),
                 .D_OUT_0      (dac_even_bus[bit_idx]),
-                .D_OUT_1      (dac_odd_bus[bit_idx])
+                .D_OUT_1      (dac_odd_d1[bit_idx])
             );
         end
     endgenerate

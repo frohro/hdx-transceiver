@@ -6,7 +6,7 @@ using either the CDC `BOOTSEL` command or a 1200-bps serial line-coding touch,
 then flashes the built `.uf2` via USB-enabled `picotool` or `RPI-RP2` mass storage.
 
 Usage:
-    python3 firmware/tools/flash_rp2040.py [firmware/build/ddc_sdr.uf2] [--port /dev/ttyACM0] [--sudo]
+    python3 firmware/tools/flash_rp2040.py [firmware/build/ddc_sdr_61m.uf2] [--port /dev/ttyACM0] [--sudo]
 """
 
 from __future__ import annotations
@@ -196,7 +196,12 @@ def flash_via_mass_storage(uf2_path: pathlib.Path, use_sudo: bool, timeout: floa
 
 def main() -> int:
     repo_root = pathlib.Path(__file__).resolve().parents[2]
-    default_uf2 = repo_root / "firmware" / "build" / "ddc_sdr.uf2"
+    build_dir = repo_root / "firmware" / "build"
+    default_uf2 = build_dir / "ddc_sdr_61m.uf2"
+    for cand in (build_dir / "ddc_sdr_61m.uf2", build_dir / "ddc_sdr_122m.uf2", build_dir / "ddc_sdr.uf2"):
+        if cand.is_file():
+            default_uf2 = cand
+            break
 
     parser = argparse.ArgumentParser(description="Remotely flash Dev-iCE RP2040 without physical BOOTSEL button")
     parser.add_argument("uf2", nargs="?", type=pathlib.Path, default=default_uf2)

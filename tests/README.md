@@ -13,7 +13,8 @@ Staged verification suite for the **Pico Dev-iCE** HF DDC/DUC transceiver, progr
 | `test_stage1_i2s_loopback.py` | Yes (USB) | Bit-exact 16-bit (`S16_LE`) full-duplex UAC1 $\leftrightarrow$ PIO $\leftrightarrow$ FPGA I2S loopback (`WS=0` I, `WS=1` Q) and async feedback tracking at `48 kHz` and `96 kHz` |
 | `test_stage2_ptt_cdc.py` | Yes (USB) | Default half-duplex `FPGA,LOAD,RX` / `TX` CRAM swap (~994 ms), `GPIO 28` T/R switching, `REF,1` safety interlock, `TXTIMEOUT` watchdog, and rapid PTT cycles |
 | `test_stage3_rf_signals.py` | Yes (USB + RF load/attenuator) | Live RF emission in `tone`, `cw`, `iq` (`48`/`96 kHz`, USB/LSB), and `safe` (`TX,0`) modes |
-| `tx_carrier_test.py` | Yes (USB + RF load/attenuator) | Interactive continuous `TONE` or `CW` (`CWKEY,1`) carrier bring-up for oscilloscope / TinySA / spectrum analyzer probing while holding CDC DTR high |
+| `tx_carrier_test.py` | Yes (USB + RF load/attenuator) | Interactive continuous `TONE`, `CW` (`CWKEY,1`), or `TEST` (`7.68 MHz` DAC check) carrier bring-up with SPI `fpga_stat` readback while holding CDC DTR high |
+| `build_flash_test.sh` | Yes (USB) | End-to-end gateware sim + synth (`61.44 MSPS` default or `--122m` DDR) + firmware build (`ddc_sdr_{61m,122m}.uf2`) + flash + `tx_carrier_test.py` |
 | `test_full_duplex.py` | Yes (USB) | Unified `FDX` bitstream: no-swap PTT (`< 30 ms`), `REF,1` interlock, `OPMODE` switching (`SIMPLEX` \| `PURESIGNAL` \| `FDX`), Simplex RX blanking, and simultaneous `48`/`96 kHz` PureSignal loopback |
 
 ---
@@ -56,21 +57,22 @@ Notes on `test_tx_modulation.py`:
 
 ## Preparing Hardware: Build Gateware & Flash Unified `.uf2`
 
-Hardware tests require `DDC SDR 0.3` firmware on the RP2040. Build the gateware + `ddc_sdr.uf2` and flash it once (works both locally and remotely over SSH without pressing `BOOTSEL`):
+Hardware tests require `DDC SDR 0.3` firmware on the RP2040. Build the gateware + rate-tagged `.uf2` and flash it in one step (works both locally and remotely over SSH without pressing `BOOTSEL`):
 
 ```bash
-# 1. Simulate (7 TBs) & synthesize (6 bitstreams)
-./gateware/build_gateware.sh all
+# One-shot build, synth, flash & carrier check (61.44 MSPS SDR default -> ddc_sdr_61m.uf2):
+bash tests/build_flash_test.sh
 
-# 2. Build firmware/build/ddc_sdr.uf2 (automatically embeds gateware/build/ddc_sdr_{rx,tx,fdx}.bin)
+# Or test experimental 122.88 MSPS DDR (-> ddc_sdr_122m.uf2):
+bash tests/build_flash_test.sh --122m
+
+# Manual step-by-step build:
+./gateware/build_gateware.sh
 (cd firmware && ./build.sh)
-
-# 3. Flash RP2040 locally (or add --sudo when running over SSH):
-python3 firmware/tools/flash_rp2040.py firmware/build/ddc_sdr.uf2
-python3 firmware/tools/flash_rp2040.py --sudo firmware/build/ddc_sdr.uf2
+python3 firmware/tools/flash_rp2040.py firmware/build/ddc_sdr_61m.uf2
 ```
 
-*(If flashing from another workstation, copy `firmware/build/ddc_sdr.uf2` over with `scp` and run `flash_rp2040.py --sudo` over `ssh`. See `firmware/README.md` for manual fallback and first-time physical `BOOTSEL` steps.)*
+*(If flashing from another workstation, copy `firmware/build/ddc_sdr_61m.uf2` or `ddc_sdr_122m.uf2` over with `scp` and run `flash_rp2040.py --sudo` over `ssh`. See `firmware/README.md` for manual fallback and first-time physical `BOOTSEL` steps.)*
 
 ---
 
@@ -115,11 +117,12 @@ python3 tests/test_stage3_rf_signals.py safe
 Runs pre-flight checks (`VER`, `FPGA,STATUS`, `REF,0` interlock), ensures the optional TX auto-timeout is disabled (`TXTIMEOUT,0`), sets `TXFREQ,0`, and holds CDC **DTR** high with a continuous `TONE` or `CW` (`CWKEY,1`) carrier until you press **ENTER** or **Ctrl+C** (then cleanly unkeys `TX,0`):
 
 ```bash
-python3 tests/tx_carrier_test.py --freq 14050000 --gain 128 --mode tone
+python3 tests/tx_carrier_test.py --freq 14050000 --gain 255 --mode tone
 python3 tests/tx_carrier_test.py --freq 7030000 --gain 64 --mode cw --port /dev/ttyACM0
+python3 tests/tx_carrier_test.py --gain 255 --mode test
 ```
 
-> **Note on 20m (`14.050 MHz`) Scope Waveforms:** With the `30.72 MSPS` `FDX`/`TX` bitstream, an unfiltered DAC shows beating against the `16.670 MHz` (`30.72 - 14.05`) first Nyquist image. Temporarily load the `122.88 MSPS` half-duplex TX bitstream (`python3 firmware/tools/dfu_fpga.py gateware/build/ddc_sdr_tx_122m.bin`) to push that first image up to `108.83 MHz`.
+> **Note on 20m (`14.050 MHz`) Scope Waveforms:** The default `61.44 MSPS` SDR TX bitstream (`ddc_sdr_tx_61m.bin`) places the first `14.050 MHz` Nyquist image at `47.39 MHz`. The optional `122.88 MSPS` DDR TX bitstream (`ddc_sdr_tx_122m.bin`, built via `--122m` or `DAC_DDR_122M=1`) pushes that first image up to `108.83 MHz`.
 
 ---
 

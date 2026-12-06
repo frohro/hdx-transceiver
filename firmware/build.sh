@@ -81,9 +81,15 @@ if ! command -v yosys >/dev/null 2>&1; then
     done
 fi
 
-TX_TARGET_BIN="ddc_sdr_tx_122m.bin"
+if [ "${DAC_DDR_122M:-0}" = "1" ]; then
+    TX_TARGET_BIN="ddc_sdr_tx_122m.bin"
+    FW_BASE_NAME="ddc_sdr_122m"
+else
+    TX_TARGET_BIN="ddc_sdr_tx_61m.bin"
+    FW_BASE_NAME="ddc_sdr_61m"
+fi
 
-# Rebuild only the 122.88 MSPS TX bitstream from gateware/ sources if missing or stale.
+# Rebuild only the selected TX bitstream from gateware/ sources if missing or stale.
 # (ddc_sdr_rx.bin is supplied prebuilt in firmware/bitstreams/ddc_sdr_rx.bin.)
 if [ "${FPGA_BOOT_MODE:-STORED}" != "DFU" ] && [ -f "${GATEWARE_DIR}/build_gateware.sh" ]; then
     need_gateware_synth=0
@@ -96,7 +102,7 @@ if [ "${FPGA_BOOT_MODE:-STORED}" != "DFU" ] && [ -f "${GATEWARE_DIR}/build_gatew
     if [ "${need_gateware_synth}" -eq 1 ]; then
         if command -v yosys >/dev/null 2>&1 && command -v nextpnr-ice40 >/dev/null 2>&1 && command -v icepack >/dev/null 2>&1; then
             echo "Synthesizing ${TX_TARGET_BIN} in ${GATEWARE_BUILD_DIR} (DAC_DDR_122M=${DAC_DDR_122M:-0})..."
-            DAC_DDR_122M="${DAC_DDR_122M:-0}" bash "${GATEWARE_DIR}/build_gateware.sh" tx_122m
+            DAC_DDR_122M="${DAC_DDR_122M:-0}" bash "${GATEWARE_DIR}/build_gateware.sh" synth
         else
             echo "WARNING: ${tx_bin_path} is missing or older than gateware sources, and yosys/nextpnr-ice40/icepack were not found in PATH." >&2
         fi
@@ -187,14 +193,15 @@ fi
 rm -rf "${BUILD_DIR}"/fpga_bitstream_*.h \
        "${BUILD_DIR}"/CMakeFiles/ddc_sdr.dir/main.c.o* \
        "${BUILD_DIR}"/CMakeFiles/ddc_sdr.dir/main.c.obj* \
-       "${BUILD_DIR}"/ddc_sdr.uf2 \
-       "${BUILD_DIR}"/ddc_sdr.elf \
-       "${BUILD_DIR}"/ddc_sdr.bin
+       "${BUILD_DIR}"/ddc_sdr*.uf2 \
+       "${BUILD_DIR}"/ddc_sdr*.elf \
+       "${BUILD_DIR}"/ddc_sdr*.bin
 
 cmake .. \
     -DPICO_BOARD=pico_dev_ice \
     -DPICO_DEV_ICE=1 \
     -DCMAKE_BUILD_TYPE=Release \
+    -DDDC_FIRMWARE_NAME="${FW_BASE_NAME}" \
     -DFPGA_BOOT_MODE="${BOOT_MODE}" \
     -DFPGA_DEFAULT_IMAGE="${DEFAULT_IMAGE}" \
     -DFPGA_RX_BITSTREAM_BIN="${RX_BITSTREAM}" \
@@ -206,9 +213,9 @@ cmake .. \
 
 make -j"$(nproc)"
 
-if [ -f "${BUILD_DIR}/ddc_sdr.bin" ]; then
+if [ -f "${BUILD_DIR}/${FW_BASE_NAME}.bin" ]; then
     PICO_W_FLASH_LIMIT_BYTES=2097152
-    FLASH_BYTES=$(wc -c < "${BUILD_DIR}/ddc_sdr.bin")
+    FLASH_BYTES=$(wc -c < "${BUILD_DIR}/${FW_BASE_NAME}.bin")
     FLASH_KB=$(( (FLASH_BYTES + 1023) / 1024 ))
     echo "RP2040/Pico W flash image: ${FLASH_BYTES} B (${FLASH_KB} KB / 2048 KB max)"
     if [ "${FLASH_BYTES}" -gt "${PICO_W_FLASH_LIMIT_BYTES}" ]; then
@@ -219,10 +226,10 @@ fi
 
 echo ""
 echo "=== Build Complete! ==="
-if [ -f "${BUILD_DIR}/ddc_sdr.uf2" ]; then
-    echo "Firmware UF2: ${BUILD_DIR}/ddc_sdr.uf2"
-    ls -lh "${BUILD_DIR}/ddc_sdr.uf2"
+if [ -f "${BUILD_DIR}/${FW_BASE_NAME}.uf2" ]; then
+    echo "Firmware UF2: ${BUILD_DIR}/${FW_BASE_NAME}.uf2"
+    ls -lh "${BUILD_DIR}/${FW_BASE_NAME}.uf2"
 else
-    echo "Firmware ELF: ${BUILD_DIR}/ddc_sdr.elf"
-    ls -lh "${BUILD_DIR}/ddc_sdr.elf"
+    echo "Firmware ELF: ${BUILD_DIR}/${FW_BASE_NAME}.elf"
+    ls -lh "${BUILD_DIR}/${FW_BASE_NAME}.elf"
 fi
