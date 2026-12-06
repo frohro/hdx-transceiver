@@ -248,9 +248,9 @@ module tx_fir_interp_61m (
     reg signed [8:0]  tap_a_hi9, tap_b_hi9;
     reg signed [15:0] pre_adder;
     reg signed [15:0] coeff;
-    reg signed [15:0] mult_a_r = 16'sd0;
-    reg signed [15:0] mult_b_r = 16'sd0;
-    reg signed [31:0] mult_reg = 32'sd0;
+    reg signed [15:0] mult_a_r;
+    reg signed [15:0] mult_b_r;
+    reg signed [31:0] mult_reg;
     reg [8:0]         acc_0, acc_1;
     reg [7:0]         acc_2;
     reg               acc_0_c, acc_1_c, acc_2_c;

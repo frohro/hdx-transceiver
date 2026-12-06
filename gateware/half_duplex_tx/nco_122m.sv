@@ -59,6 +59,14 @@ module nco_122m (
 
     wire [16:0] odd_lo_sum = {1'b0, p_lo_d1} + {1'b0, step122_r[15:0]};
 
+    always @(posedge clk_61m) begin
+        /* Stage 4: Reset-free registered LUT lookup packs cleanly into SB_RAM40_4K EBR */
+        sine_even   <= sine_rom_even[p_hi_e_d2[15:8]];
+        cosine_even <= cosine_rom_even[p_hi_e_d2[15:8]];
+        sine_odd    <= sine_rom_odd[p_hi_o[15:8]];
+        cosine_odd  <= cosine_rom_odd[p_hi_o[15:8]];
+    end
+
     always @(posedge clk_61m or negedge reset_n) begin
         if (!reset_n) begin
             fcw_r       <= 32'd0;
@@ -82,10 +90,6 @@ module nco_122m (
             p_hi_e_d1   <= 16'd0;
             p_hi_e_d2   <= 16'd0;
             p_hi_o      <= 16'd0;
-            sine_even   <= 8'sd0;
-            cosine_even <= 8'sd0;
-            sine_odd    <= 8'sd0;
-            cosine_odd  <= 8'sd0;
         end else begin
             fcw_r                 <= tuning_word;
             {rnd_c_r, rnd_lo_r}   <= {1'b0, fcw_r[15:0]} + 17'd2;
@@ -117,12 +121,6 @@ module nco_122m (
             /* Stage 3: High 16 bits of even and odd phases, time-aligned */
             p_hi_e_d2 <= p_hi_e_d1;
             p_hi_o    <= p_hi_e_d1 + step122_r[31:16] + {15'd0, c_o};
-
-            /* Stage 4: Registered LUT lookup for even (2k) and odd (2k+1) */
-            sine_even   <= sine_rom_even[p_hi_e_d2[15:8]];
-            cosine_even <= cosine_rom_even[p_hi_e_d2[15:8]];
-            sine_odd    <= sine_rom_odd[p_hi_o[15:8]];
-            cosine_odd  <= cosine_rom_odd[p_hi_o[15:8]];
         end
     end
 endmodule

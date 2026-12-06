@@ -126,50 +126,50 @@ module tx_upconverter_122m (
 
     /* Stage 0..8 pipeline registers */
     reg signed [15:0] i_stage, q_stage;
-    reg signed [15:0] i_stage_d = 16'sd0, q_stage_d = 16'sd0;
-    reg signed [8:0]  gain_d    = 9'sd0;
-    reg signed [24:0] i_gain_prod = 25'sd0, q_gain_prod = 25'sd0;
+    reg signed [15:0] i_stage_d, q_stage_d;
+    reg signed [8:0]  gain_d;
+    reg signed [24:0] i_gain_prod, q_gain_prod;
     reg [7:0]         i_gain_lo8, q_gain_lo8;
     reg               i_gain_c, q_gain_c;
     reg signed [8:0]  i_gain_hi9, q_gain_hi9;
     reg signed [15:0] i_g, q_g;
-    reg signed [15:0] i_g_d = 16'sd0, q_g_d = 16'sd0;
+    reg signed [15:0] i_g_d, q_g_d;
     reg signed [7:0]  cos_e_d1, sin_e_d1, cos_o_d1, sin_o_d1;
     reg signed [7:0]  cos_e_d2, sin_e_d2, cos_o_d2, sin_o_d2;
     reg signed [7:0]  cos_e_d3, sin_e_d3, cos_o_d3, sin_o_d3;
     reg signed [7:0]  cos_e_d4, sin_e_d4, cos_o_d4, sin_o_d4;
     reg signed [7:0]  cos_e_d4b, sin_e_d4b, cos_o_d4b, sin_o_d4b;
-    reg signed [7:0]  cos_e_d5 = 8'sd0, sin_e_d5 = 8'sd0, cos_o_d5 = 8'sd0, sin_o_d5 = 8'sd0;
-    reg signed [23:0] prod_i_e = 24'sd0, prod_q_e = 24'sd0, prod_i_o = 24'sd0, prod_q_o = 24'sd0;
-    reg [23:0]        prod_i_e_r = 24'd0, prod_q_e_inv_r = 24'd0, prod_i_o_r = 24'd0, prod_q_o_inv_r = 24'd0;
-    reg               rf_e_c0 = 1'b0, rf_o_c0 = 1'b0;
-    reg               rf_e_c1 = 1'b0, rf_o_c1 = 1'b0;
-    reg               rf_e_c2 = 1'b0, rf_o_c2 = 1'b0;
-    reg               rf_e_c3 = 1'b0, rf_o_c3 = 1'b0;
-    reg [4:0]         prod_i_e_mid1_6a = 5'd0, prod_q_e_inv_mid1_6a = 5'd0;
-    reg [4:0]         prod_i_o_mid1_6a = 5'd0, prod_q_o_inv_mid1_6a = 5'd0;
-    reg [3:0]         prod_i_e_mid2_6a = 4'd0, prod_q_e_inv_mid2_6a = 4'd0;
-    reg [3:0]         prod_i_o_mid2_6a = 4'd0, prod_q_o_inv_mid2_6a = 4'd0;
-    reg [3:0]         prod_i_e_mid2_6b = 4'd0, prod_q_e_inv_mid2_6b = 4'd0;
-    reg [3:0]         prod_i_o_mid2_6b = 4'd0, prod_q_o_inv_mid2_6b = 4'd0;
-    reg [10:0]        prod_i_e_hi_6a = 11'd0, prod_q_e_inv_hi_6a = 11'd0;
-    reg [10:0]        prod_i_o_hi_6a = 11'd0, prod_q_o_inv_hi_6a = 11'd0;
-    reg [10:0]        prod_i_e_hi_6b = 11'd0, prod_q_e_inv_hi_6b = 11'd0;
-    reg [10:0]        prod_i_o_hi_6b = 11'd0, prod_q_o_inv_hi_6b = 11'd0;
-    reg [10:0]        prod_i_e_hi_6c = 11'd0, prod_q_e_inv_hi_6c = 11'd0;
-    reg [10:0]        prod_i_o_hi_6c = 11'd0, prod_q_o_inv_hi_6c = 11'd0;
-    reg [5:0]         rf_e_hi_lo6 = 6'd0, rf_o_hi_lo6 = 6'd0;
-    reg [4:0]         prod_i_e_hi_top5 = 5'd0, prod_q_e_inv_hi_top5 = 5'd0;
-    reg [4:0]         prod_i_o_hi_top5 = 5'd0, prod_q_o_inv_hi_top5 = 5'd0;
-    reg signed [10:0] rf_e = 11'sd0, rf_o = 11'sd0;
-    reg               rf_rnd_e_c = 1'b0, rf_rnd_o_c = 1'b0;
-    reg [5:0]         rf_rnd_e_lo6 = 6'd0, rf_rnd_o_lo6 = 6'd0;
-    reg [4:0]         rf_e_top5 = 5'd0, rf_o_top5 = 5'd0;
-    reg signed [10:0] rf_rnd_e = 11'sd0, rf_rnd_o = 11'sd0;
-    reg               pos_ovf_e = 1'b0, neg_ovf_e = 1'b0;
-    reg               pos_ovf_o = 1'b0, neg_ovf_o = 1'b0;
-    reg [7:0]         rf_rnd_e_d = 8'd0, rf_rnd_o_d = 8'd0;
-    reg signed [7:0]  dac_even_sat = 8'sd0, dac_odd_sat = 8'sd0;
+    reg signed [7:0]  cos_e_d5, sin_e_d5, cos_o_d5, sin_o_d5;
+    reg signed [23:0] prod_i_e, prod_q_e, prod_i_o, prod_q_o;
+    reg [23:0]        prod_i_e_r, prod_q_e_inv_r, prod_i_o_r, prod_q_o_inv_r;
+    reg               rf_e_c0, rf_o_c0;
+    reg               rf_e_c1, rf_o_c1;
+    reg               rf_e_c2, rf_o_c2;
+    reg               rf_e_c3, rf_o_c3;
+    reg [4:0]         prod_i_e_mid1_6a, prod_q_e_inv_mid1_6a;
+    reg [4:0]         prod_i_o_mid1_6a, prod_q_o_inv_mid1_6a;
+    reg [3:0]         prod_i_e_mid2_6a, prod_q_e_inv_mid2_6a;
+    reg [3:0]         prod_i_o_mid2_6a, prod_q_o_inv_mid2_6a;
+    reg [3:0]         prod_i_e_mid2_6b, prod_q_e_inv_mid2_6b;
+    reg [3:0]         prod_i_o_mid2_6b, prod_q_o_inv_mid2_6b;
+    reg [10:0]        prod_i_e_hi_6a, prod_q_e_inv_hi_6a;
+    reg [10:0]        prod_i_o_hi_6a, prod_q_o_inv_hi_6a;
+    reg [10:0]        prod_i_e_hi_6b, prod_q_e_inv_hi_6b;
+    reg [10:0]        prod_i_o_hi_6b, prod_q_o_inv_hi_6b;
+    reg [10:0]        prod_i_e_hi_6c, prod_q_e_inv_hi_6c;
+    reg [10:0]        prod_i_o_hi_6c, prod_q_o_inv_hi_6c;
+    reg [5:0]         rf_e_hi_lo6, rf_o_hi_lo6;
+    reg [4:0]         prod_i_e_hi_top5, prod_q_e_inv_hi_top5;
+    reg [4:0]         prod_i_o_hi_top5, prod_q_o_inv_hi_top5;
+    reg signed [10:0] rf_e, rf_o;
+    reg               rf_rnd_e_c, rf_rnd_o_c;
+    reg [5:0]         rf_rnd_e_lo6, rf_rnd_o_lo6;
+    reg [4:0]         rf_e_top5, rf_o_top5;
+    reg signed [10:0] rf_rnd_e, rf_rnd_o;
+    reg               pos_ovf_e, neg_ovf_e;
+    reg               pos_ovf_o, neg_ovf_o;
+    reg [7:0]         rf_rnd_e_d, rf_rnd_o_d;
+    reg signed [7:0]  dac_even_sat, dac_odd_sat;
 
     wire [5:0] rf_e_lo5  = {1'b0, prod_i_e_r[4:0]}      + {1'b0, prod_q_e_inv_r[4:0]}      + 6'd1;
     wire [5:0] rf_o_lo5  = {1'b0, prod_i_o_r[4:0]}      + {1'b0, prod_q_o_inv_r[4:0]}      + 6'd1;
@@ -189,7 +189,8 @@ module tx_upconverter_122m (
                                     ( q_gain_hi_sum[8] && !q_gain_hi_sum[7]) ? -16'sd32768 :
                                     $signed({q_gain_hi_sum[7:0], q_gain_lo8});
 
-    /* Reset-free DSP input/output pipeline allows SB_MAC16 packing + <=6-bit adders */
+    /* Reset-free DSP input/output pipeline ONLY (allows clean SB_MAC16 packing
+       without swallowing downstream fabric buffers) */
     always @(posedge clk_61m) begin
         i_stage_d   <= i_stage;
         q_stage_d   <= q_stage;
@@ -207,87 +208,6 @@ module tx_upconverter_122m (
         prod_q_e    <= q_g_d * sin_e_d5;
         prod_i_o    <= i_g_d * cos_o_d5;
         prod_q_o    <= q_g_d * sin_o_d5;
-
-        /* Stage 5b: Fabric buffer decoupling cross-chip SB_MAC16 outputs */
-        prod_i_e_r     <= prod_i_e;
-        prod_q_e_inv_r <= ~prod_q_e;
-        prod_i_o_r     <= prod_i_o;
-        prod_q_o_inv_r <= ~prod_q_o;
-
-        /* Stage 6a: Low 5-bit borrow/carry + forward upper bits */
-        rf_e_c0            <= rf_e_lo5[5];
-        prod_i_e_mid1_6a   <= prod_i_e_r[9:5];
-        prod_q_e_inv_mid1_6a <= prod_q_e_inv_r[9:5];
-        prod_i_e_mid2_6a   <= prod_i_e_r[13:10];
-        prod_q_e_inv_mid2_6a <= prod_q_e_inv_r[13:10];
-        prod_i_e_hi_6a     <= {prod_i_e_r[23], prod_i_e_r[23:14]};
-        prod_q_e_inv_hi_6a <= {prod_q_e_inv_r[23], prod_q_e_inv_r[23:14]};
-
-        rf_o_c0            <= rf_o_lo5[5];
-        prod_i_o_mid1_6a   <= prod_i_o_r[9:5];
-        prod_q_o_inv_mid1_6a <= prod_q_o_inv_r[9:5];
-        prod_i_o_mid2_6a   <= prod_i_o_r[13:10];
-        prod_q_o_inv_mid2_6a <= prod_q_o_inv_r[13:10];
-        prod_i_o_hi_6a     <= {prod_i_o_r[23], prod_i_o_r[23:14]};
-        prod_q_o_inv_hi_6a <= {prod_q_o_inv_r[23], prod_q_o_inv_r[23:14]};
-
-        /* Stage 6b: Mid1 5-bit carry */
-        rf_e_c1            <= rf_e_mid1[5];
-        prod_i_e_mid2_6b   <= prod_i_e_mid2_6a;
-        prod_q_e_inv_mid2_6b <= prod_q_e_inv_mid2_6a;
-        prod_i_e_hi_6b     <= prod_i_e_hi_6a;
-        prod_q_e_inv_hi_6b <= prod_q_e_inv_hi_6a;
-
-        rf_o_c1            <= rf_o_mid1[5];
-        prod_i_o_mid2_6b   <= prod_i_o_mid2_6a;
-        prod_q_o_inv_mid2_6b <= prod_q_o_inv_mid2_6a;
-        prod_i_o_hi_6b     <= prod_i_o_hi_6a;
-        prod_q_o_inv_hi_6b <= prod_q_o_inv_hi_6a;
-
-        /* Stage 6c: Mid2 4-bit carry */
-        rf_e_c2            <= rf_e_mid2[4];
-        prod_i_e_hi_6c     <= prod_i_e_hi_6b;
-        prod_q_e_inv_hi_6c <= prod_q_e_inv_hi_6b;
-
-        rf_o_c2            <= rf_o_mid2[4];
-        prod_i_o_hi_6c     <= prod_i_o_hi_6b;
-        prod_q_o_inv_hi_6c <= prod_q_o_inv_hi_6b;
-
-        /* Stage 6d: Top 6-bit add + forward top 5 bits */
-        {rf_e_c3, rf_e_hi_lo6} <= {1'b0, prod_i_e_hi_6c[5:0]} + {1'b0, prod_q_e_inv_hi_6c[5:0]} + {6'd0, rf_e_c2};
-        prod_i_e_hi_top5       <= prod_i_e_hi_6c[10:6];
-        prod_q_e_inv_hi_top5   <= prod_q_e_inv_hi_6c[10:6];
-
-        {rf_o_c3, rf_o_hi_lo6} <= {1'b0, prod_i_o_hi_6c[5:0]} + {1'b0, prod_q_o_inv_hi_6c[5:0]} + {6'd0, rf_o_c2};
-        prod_i_o_hi_top5       <= prod_i_o_hi_6c[10:6];
-        prod_q_o_inv_hi_top5   <= prod_q_o_inv_hi_6c[10:6];
-
-        /* Stage 6e: Top 5-bit Re[(I + jQ) e^(j w t)] = I*cos - Q*sin */
-        rf_e <= $signed({prod_i_e_hi_top5 + prod_q_e_inv_hi_top5 + {4'd0, rf_e_c3}, rf_e_hi_lo6});
-        rf_o <= $signed({prod_i_o_hi_top5 + prod_q_o_inv_hi_top5 + {4'd0, rf_o_c3}, rf_o_hi_lo6});
-
-        /* Stage 7a: Low 6-bit half-LSB rounding register */
-        {rf_rnd_e_c, rf_rnd_e_lo6} <= {1'b0, rf_e[5:0]} + 7'd1;
-        rf_e_top5                  <= rf_e[10:6];
-        {rf_rnd_o_c, rf_rnd_o_lo6} <= {1'b0, rf_o[5:0]} + 7'd1;
-        rf_o_top5                  <= rf_o[10:6];
-
-        /* Stage 7b: Top 5-bit half-LSB rounding register */
-        rf_rnd_e <= $signed({rf_rnd_e_hi5, rf_rnd_e_lo6});
-        rf_rnd_o <= $signed({rf_rnd_o_hi5, rf_rnd_o_lo6});
-
-        /* Stage 8a_pre: Register saturation flags separately from mux */
-        pos_ovf_e  <= !rf_rnd_e[10] && (|rf_rnd_e[9:8]);
-        neg_ovf_e  <=  rf_rnd_e[10] && (!(&rf_rnd_e[9:8]) || (rf_rnd_e[7:1] == 7'd0));
-        rf_rnd_e_d <= rf_rnd_e[8:1];
-
-        pos_ovf_o  <= !rf_rnd_o[10] && (|rf_rnd_o[9:8]);
-        neg_ovf_o  <=  rf_rnd_o[10] && (!(&rf_rnd_o[9:8]) || (rf_rnd_o[7:1] == 7'd0));
-        rf_rnd_o_d <= rf_rnd_o[8:1];
-
-        /* Stage 8a: 1-LUT saturation mux to signed 8-bit */
-        dac_even_sat <= pos_ovf_e ? 8'sd127 : (neg_ovf_e ? -8'sd127 : $signed(rf_rnd_e_d));
-        dac_odd_sat  <= pos_ovf_o ? 8'sd127 : (neg_ovf_o ? -8'sd127 : $signed(rf_rnd_o_d));
     end
 
     always @(posedge clk_61m or negedge reset_n) begin
@@ -326,6 +246,66 @@ module tx_upconverter_122m (
             sin_e_d4b    <= 8'sd0;
             cos_o_d4b    <= 8'sd0;
             sin_o_d4b    <= 8'sd0;
+            prod_i_e_r     <= 24'd0;
+            prod_q_e_inv_r <= 24'hFFFFFF;
+            prod_i_o_r     <= 24'd0;
+            prod_q_o_inv_r <= 24'hFFFFFF;
+            rf_e_c0        <= 1'b0;
+            rf_o_c0        <= 1'b0;
+            rf_e_c1        <= 1'b0;
+            rf_o_c1        <= 1'b0;
+            rf_e_c2        <= 1'b0;
+            rf_o_c2        <= 1'b0;
+            rf_e_c3        <= 1'b0;
+            rf_o_c3        <= 1'b0;
+            prod_i_e_mid1_6a     <= 5'd0;
+            prod_q_e_inv_mid1_6a <= 5'd0;
+            prod_i_o_mid1_6a     <= 5'd0;
+            prod_q_o_inv_mid1_6a <= 5'd0;
+            prod_i_e_mid2_6a     <= 4'd0;
+            prod_q_e_inv_mid2_6a <= 4'd0;
+            prod_i_o_mid2_6a     <= 4'd0;
+            prod_q_o_inv_mid2_6a <= 4'd0;
+            prod_i_e_mid2_6b     <= 4'd0;
+            prod_q_e_inv_mid2_6b <= 4'd0;
+            prod_i_o_mid2_6b     <= 4'd0;
+            prod_q_o_inv_mid2_6b <= 4'd0;
+            prod_i_e_hi_6a       <= 11'd0;
+            prod_q_e_inv_hi_6a   <= 11'd0;
+            prod_i_o_hi_6a       <= 11'd0;
+            prod_q_o_inv_hi_6a   <= 11'd0;
+            prod_i_e_hi_6b       <= 11'd0;
+            prod_q_e_inv_hi_6b   <= 11'd0;
+            prod_i_o_hi_6b       <= 11'd0;
+            prod_q_o_inv_hi_6b   <= 11'd0;
+            prod_i_e_hi_6c       <= 11'd0;
+            prod_q_e_inv_hi_6c   <= 11'd0;
+            prod_i_o_hi_6c       <= 11'd0;
+            prod_q_o_inv_hi_6c   <= 11'd0;
+            rf_e_hi_lo6          <= 6'd0;
+            rf_o_hi_lo6          <= 6'd0;
+            prod_i_e_hi_top5     <= 5'd0;
+            prod_q_e_inv_hi_top5 <= 5'd0;
+            prod_i_o_hi_top5     <= 5'd0;
+            prod_q_o_inv_hi_top5 <= 5'd0;
+            rf_e         <= 11'sd0;
+            rf_o         <= 11'sd0;
+            rf_rnd_e_c   <= 1'b0;
+            rf_rnd_o_c   <= 1'b0;
+            rf_rnd_e_lo6 <= 6'd0;
+            rf_rnd_o_lo6 <= 6'd0;
+            rf_e_top5    <= 5'd0;
+            rf_o_top5    <= 5'd0;
+            rf_rnd_e     <= 11'sd0;
+            rf_rnd_o     <= 11'sd0;
+            pos_ovf_e    <= 1'b0;
+            neg_ovf_e    <= 1'b0;
+            pos_ovf_o    <= 1'b0;
+            neg_ovf_o    <= 1'b0;
+            rf_rnd_e_d   <= 8'd0;
+            rf_rnd_o_d   <= 8'd0;
+            dac_even_sat <= 8'sd0;
+            dac_odd_sat  <= 8'sd0;
             dac_even_out <= 8'h80;
             dac_odd_out  <= 8'h80;
         end else begin
@@ -388,6 +368,87 @@ module tx_upconverter_122m (
             sin_e_d4b <= sin_e_d4;
             cos_o_d4b <= cos_o_d4;
             sin_o_d4b <= sin_o_d4;
+
+            /* Stage 5b: Fabric buffer decoupling cross-chip SB_MAC16 outputs */
+            prod_i_e_r     <= prod_i_e;
+            prod_q_e_inv_r <= ~prod_q_e;
+            prod_i_o_r     <= prod_i_o;
+            prod_q_o_inv_r <= ~prod_q_o;
+
+            /* Stage 6a: Low 5-bit borrow/carry + forward upper bits */
+            rf_e_c0              <= rf_e_lo5[5];
+            prod_i_e_mid1_6a     <= prod_i_e_r[9:5];
+            prod_q_e_inv_mid1_6a <= prod_q_e_inv_r[9:5];
+            prod_i_e_mid2_6a     <= prod_i_e_r[13:10];
+            prod_q_e_inv_mid2_6a <= prod_q_e_inv_r[13:10];
+            prod_i_e_hi_6a       <= {prod_i_e_r[23], prod_i_e_r[23:14]};
+            prod_q_e_inv_hi_6a   <= {prod_q_e_inv_r[23], prod_q_e_inv_r[23:14]};
+
+            rf_o_c0              <= rf_o_lo5[5];
+            prod_i_o_mid1_6a     <= prod_i_o_r[9:5];
+            prod_q_o_inv_mid1_6a <= prod_q_o_inv_r[9:5];
+            prod_i_o_mid2_6a     <= prod_i_o_r[13:10];
+            prod_q_o_inv_mid2_6a <= prod_q_o_inv_r[13:10];
+            prod_i_o_hi_6a       <= {prod_i_o_r[23], prod_i_o_r[23:14]};
+            prod_q_o_inv_hi_6a   <= {prod_q_o_inv_r[23], prod_q_o_inv_r[23:14]};
+
+            /* Stage 6b: Mid1 5-bit carry */
+            rf_e_c1              <= rf_e_mid1[5];
+            prod_i_e_mid2_6b     <= prod_i_e_mid2_6a;
+            prod_q_e_inv_mid2_6b <= prod_q_e_inv_mid2_6a;
+            prod_i_e_hi_6b       <= prod_i_e_hi_6a;
+            prod_q_e_inv_hi_6b   <= prod_q_e_inv_hi_6a;
+
+            rf_o_c1              <= rf_o_mid1[5];
+            prod_i_o_mid2_6b     <= prod_i_o_mid2_6a;
+            prod_q_o_inv_mid2_6b <= prod_q_o_inv_mid2_6a;
+            prod_i_o_hi_6b       <= prod_i_o_hi_6a;
+            prod_q_o_inv_hi_6b   <= prod_q_o_inv_hi_6a;
+
+            /* Stage 6c: Mid2 4-bit carry */
+            rf_e_c2            <= rf_e_mid2[4];
+            prod_i_e_hi_6c     <= prod_i_e_hi_6b;
+            prod_q_e_inv_hi_6c <= prod_q_e_inv_hi_6b;
+
+            rf_o_c2            <= rf_o_mid2[4];
+            prod_i_o_hi_6c     <= prod_i_o_hi_6b;
+            prod_q_o_inv_hi_6c <= prod_q_o_inv_hi_6b;
+
+            /* Stage 6d: Top 6-bit add + forward top 5 bits */
+            {rf_e_c3, rf_e_hi_lo6} <= {1'b0, prod_i_e_hi_6c[5:0]} + {1'b0, prod_q_e_inv_hi_6c[5:0]} + {6'd0, rf_e_c2};
+            prod_i_e_hi_top5       <= prod_i_e_hi_6c[10:6];
+            prod_q_e_inv_hi_top5   <= prod_q_e_inv_hi_6c[10:6];
+
+            {rf_o_c3, rf_o_hi_lo6} <= {1'b0, prod_i_o_hi_6c[5:0]} + {1'b0, prod_q_o_inv_hi_6c[5:0]} + {6'd0, rf_o_c2};
+            prod_i_o_hi_top5       <= prod_i_o_hi_6c[10:6];
+            prod_q_o_inv_hi_top5   <= prod_q_o_inv_hi_6c[10:6];
+
+            /* Stage 6e: Top 5-bit Re[(I + jQ) e^(j w t)] = I*cos - Q*sin */
+            rf_e <= $signed({prod_i_e_hi_top5 + prod_q_e_inv_hi_top5 + {4'd0, rf_e_c3}, rf_e_hi_lo6});
+            rf_o <= $signed({prod_i_o_hi_top5 + prod_q_o_inv_hi_top5 + {4'd0, rf_o_c3}, rf_o_hi_lo6});
+
+            /* Stage 7a: Low 6-bit half-LSB rounding register */
+            {rf_rnd_e_c, rf_rnd_e_lo6} <= {1'b0, rf_e[5:0]} + 7'd1;
+            rf_e_top5                  <= rf_e[10:6];
+            {rf_rnd_o_c, rf_rnd_o_lo6} <= {1'b0, rf_o[5:0]} + 7'd1;
+            rf_o_top5                  <= rf_o[10:6];
+
+            /* Stage 7b: Top 5-bit half-LSB rounding register */
+            rf_rnd_e <= $signed({rf_rnd_e_hi5, rf_rnd_e_lo6});
+            rf_rnd_o <= $signed({rf_rnd_o_hi5, rf_rnd_o_lo6});
+
+            /* Stage 8a_pre: Register saturation flags separately from mux */
+            pos_ovf_e  <= !rf_rnd_e[10] && (|rf_rnd_e[9:8]);
+            neg_ovf_e  <=  rf_rnd_e[10] && (!(&rf_rnd_e[9:8]) || (rf_rnd_e[7:1] == 7'd0));
+            rf_rnd_e_d <= rf_rnd_e[8:1];
+
+            pos_ovf_o  <= !rf_rnd_o[10] && (|rf_rnd_o[9:8]);
+            neg_ovf_o  <=  rf_rnd_o[10] && (!(&rf_rnd_o[9:8]) || (rf_rnd_o[7:1] == 7'd0));
+            rf_rnd_o_d <= rf_rnd_o[8:1];
+
+            /* Stage 8a: 1-LUT saturation mux to signed 8-bit */
+            dac_even_sat <= pos_ovf_e ? 8'sd127 : (neg_ovf_e ? -8'sd127 : $signed(rf_rnd_e_d));
+            dac_odd_sat  <= pos_ovf_o ? 8'sd127 : (neg_ovf_o ? -8'sd127 : $signed(rf_rnd_o_d));
 
             /* Stage 8b: 1-LUT rf_active gating + offset binary DAC encoding */
             dac_even_out <= rf_active_pre ? {~dac_even_sat[7], dac_even_sat[6:0]} : 8'h80;

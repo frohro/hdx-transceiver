@@ -24,12 +24,17 @@ bash gateware/build_gateware.sh
 echo ""
 echo "=== [2/4] Gateware Synthesis & Timing Summary ==="
 if [ -f gateware/build/ddc_sdr_tx_122m_synth.log ]; then
+    if grep -q "Driver-driver conflict" gateware/build/ddc_sdr_tx_122m_synth.log; then
+        echo "ERROR: Yosys reported a Driver-driver conflict (would corrupt DSP/logic)!" >&2
+        grep "Driver-driver conflict" gateware/build/ddc_sdr_tx_122m_synth.log | head -n 10 >&2
+        exit 1
+    fi
     grep -E "Warning|Error|SB_MAC16|SB_RAM40_4K|SB_PLL40|SB_IO|Number of cells" \
-        gateware/build/ddc_sdr_tx_122m_synth.log | tail -n 25 || true
+        gateware/build/ddc_sdr_tx_122m_synth.log || true
 fi
 if [ -f gateware/build/ddc_sdr_tx_122m_pnr.log ]; then
     grep -E "Max frequency|ERROR|Warning|Info: Max" \
-        gateware/build/ddc_sdr_tx_122m_pnr.log | tail -n 15 || true
+        gateware/build/ddc_sdr_tx_122m_pnr.log | tail -n 12 || true
 fi
 
 echo ""
