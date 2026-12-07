@@ -39,8 +39,8 @@ Uses `common/tx_122m.pcf` and `half_duplex_tx/clocks_122m.py` (`--pre-pack`) to 
 
 | Bitstream (`build/*.bin`) | DAC Mode | PLL / Clocks | DSP `SB_MAC16` (`8`) | Primary Clock `clk_61m` | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `ddc_sdr_tx_61m.bin` | `61.44 MSPS` SDR *(Default)* | `DIVQ=4` $\rightarrow$ `61.44 MHz` | `5` (62%) | `~68.9 MHz` (PASS at `61.44 MHz`) | Verified on Pico Dev-iCE hardware; `dac_clk` rises on `negedge clk_61m` |
-| `ddc_sdr_tx_122m.bin` | `122.88 MSPS` DDR *(`--122m`)* | `DIVQ=3` $\rightarrow$ `122.88 MHz` / 2 | `7` (87%) | `> 61.44 MHz` target | Experimental MS9708 DDR overclock (`dac_odd_d1` + `posedge clk_122m` `dac_clk`) |
+| `ddc_sdr_tx_61m.bin` | `61.44 MSPS` SDR *(Default)* | `DIVQ=4` $\rightarrow$ `61.44 MHz` | `5` (62%) | `71.04 MHz` (PASS at `61.44 MHz`) | Verified on Pico Dev-iCE hardware; `dac_clk` rises on `negedge clk_61m` |
+| `ddc_sdr_tx_122m.bin` | `122.88 MSPS` DDR *(`--122m`)* | `DIVQ=3` $\rightarrow$ `122.88 MHz` / 2 | `7` (87%) | `68.10 MHz` (`67.1–71.7 MHz` seeds 0–5, PASS) | Experimental MS9708 DDR overclock (`dac_odd_d1` + `posedge clk_122m` `dac_clk`, `clk_122m = 251.57 MHz`) |
 
 *(Keep DSP usage within `8/8` `SB_MAC16` blocks and avoid inline `= 0` `init` values on reset-free DSP registers so Yosys `ice40_dsp` does not create driver conflicts.)*
 

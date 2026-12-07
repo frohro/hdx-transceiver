@@ -99,24 +99,31 @@ module ddc_tx_122m_top (
     );
 `endif
 
-    /* Power-on reset held until PLL locks + 255 cycles on clk_61m (registered glitch-free) */
+    /* Power-on reset held until PLL locks + 256 cycles on clk_61m (registered glitch-free).
+       Extra lock_s3/lock_stat_r and por_done_r stages keep X1/Y30 lock_s1 placement and
+       the global reset buffer off the POR counter critical path. */
     reg       lock_s1 = 1'b0;
     reg       lock_s2 = 1'b0;
-    reg [7:0] por_cnt = 8'd0;
+    reg       lock_s3 = 1'b0;
+    reg       lock_stat_r = 1'b0;
+    reg [8:0] por_cnt = 9'd0;
+    reg       por_done_r = 1'b0;
     reg       internal_rst_n = 1'b0;
 
     always @(posedge clk_61m) begin
-        lock_s1 <= pll_lock;
-        lock_s2 <= lock_s1;
-        if (!lock_s2) begin
-            por_cnt        <= 8'd0;
-            internal_rst_n <= 1'b0;
-        end else if (por_cnt != 8'hFF) begin
-            por_cnt        <= por_cnt + 8'd1;
-            internal_rst_n <= 1'b0;
+        lock_s1        <= pll_lock;
+        lock_s2        <= lock_s1;
+        lock_s3        <= lock_s2;
+        lock_stat_r    <= lock_s3;
+        if (!lock_s3) begin
+            por_cnt    <= 9'd0;
+            por_done_r <= 1'b0;
         end else begin
-            internal_rst_n <= 1'b1;
+            if (!por_cnt[8])
+                por_cnt <= por_cnt + 9'd1;
+            por_done_r <= por_cnt[8];
         end
+        internal_rst_n <= por_done_r;
     end
 
     /* Synchronous 30.72 MHz clock-enable toggle inside clk_61m */
@@ -157,10 +164,14 @@ module ddc_tx_122m_top (
     reg        cw_key_reg         = 1'b0;
     reg [7:0]  tx_gain_reg        = 8'hFF;
     reg        spi_trig_r         = 1'b0;
-    reg [11:0] spi_led_pre        = 12'd0;
+    reg        ws_led_d1          = 1'b0;
+    reg        ws_led_rise        = 1'b0;
+    reg [6:0]  spi_led_pre7       = 7'd0;
     reg        spi_led_pre_zero_r = 1'b0;
-    reg [12:0] spi_led_cnt        = 13'd0;
+    reg        spi_led_tick2_r    = 1'b0;
+    reg [6:0]  spi_led_cnt7       = 7'd0;
     reg        spi_led_cnt_zero_r = 1'b0;
+    reg        spi_led_done_r     = 1'b0;
     reg        spi_led_active     = 1'b0;
 
     reg [7:0]  spi_rx_count       = 8'd0;
@@ -185,11 +196,6 @@ module ddc_tx_122m_top (
             tx_gain_reg        <= 8'hFF;
             spi_trig_r         <= 1'b0;
             spi_rx_count       <= 8'd0;
-            spi_led_pre        <= 12'd0;
-            spi_led_pre_zero_r <= 1'b0;
-            spi_led_cnt        <= 13'd0;
-            spi_led_cnt_zero_r <= 1'b0;
-            spi_led_active     <= 1'b0;
         end else begin
             cmd_rate_valid_d1 <= cmd_rate_valid;
             cmd_rate_valid_d2 <= cmd_rate_valid_d1;
@@ -216,28 +222,31 @@ module ddc_tx_122m_top (
             spi_trig_r <= cmd_freq_valid || cmd_tx_freq_valid || cmd_rate_valid ||
                           cmd_tx_ctrl_valid || cmd_tx_gain_valid;
 
-            if (spi_trig_r) begin
-                spi_rx_count       <= spi_rx_count + 8'd1;
-                spi_led_pre        <= 12'hFFF;
-                spi_led_pre_zero_r <= 1'b0;
-                spi_led_cnt        <= 13'h1FFF;
-                spi_led_cnt_zero_r <= 1'b0;
-                spi_led_active     <= 1'b1;
-            end else if (spi_led_active) begin
-                if (spi_led_pre_zero_r) begin
-                    spi_led_pre        <= 12'hFFF;
-                    spi_led_pre_zero_r <= 1'b0;
-                    if (spi_led_cnt_zero_r) begin
-                        spi_led_active <= 1'b0;
-                    end else begin
-                        spi_led_cnt        <= spi_led_cnt - 13'd1;
-                        spi_led_cnt_zero_r <= (spi_led_cnt == 13'd1);
-                    end
-                end else begin
-                    spi_led_pre        <= spi_led_pre - 12'd1;
-                    spi_led_pre_zero_r <= (spi_led_pre == 12'd1);
-                end
-            end
+            if (spi_trig_r)
+                spi_rx_count <= spi_rx_count + 8'd1;
+        end
+    end
+
+    /* 7+7-bit (~341 ms @ 48k / 170 ms @ 96k) SPI activity LED stretcher off i2s_ws */
+    always @(posedge clk_61m) begin
+        ws_led_d1          <= i2s_ws;
+        ws_led_rise        <= i2s_ws && !ws_led_d1;
+        spi_led_pre_zero_r <= (spi_led_pre7 == 7'd0);
+        spi_led_tick2_r    <= ws_led_rise && spi_led_active && spi_led_pre_zero_r;
+        spi_led_cnt_zero_r <= (spi_led_cnt7 == 7'd0);
+        spi_led_done_r     <= spi_led_tick2_r && spi_led_cnt_zero_r;
+
+        if (spi_trig_r) begin
+            spi_led_pre7   <= 7'h7F;
+            spi_led_cnt7   <= 7'h7F;
+            spi_led_active <= 1'b1;
+        end else begin
+            if (ws_led_rise)
+                spi_led_pre7 <= spi_led_pre7 - 7'd1;
+            if (spi_led_tick2_r)
+                spi_led_cnt7 <= spi_led_cnt7 - 7'd1;
+            if (spi_led_done_r)
+                spi_led_active <= 1'b0;
         end
     end
 
@@ -405,7 +414,7 @@ module ddc_tx_122m_top (
                 8'hA5,
                 spi_rx_count,
                 tx_gain_reg,
-                lock_s2,
+                lock_stat_r,
                 internal_rst_n,
                 (active_fcw_nz_lo || active_fcw_nz_hi),
                 rf_active,
