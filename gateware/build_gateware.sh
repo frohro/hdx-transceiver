@@ -77,16 +77,59 @@ sim_tb() {
     vvp "${OUT_DIR}/${name}.vvp"
 }
 
+ensure_nco_mem() {
+    if [[ ! -f "${COMMON}/nco_qw_256x16.mem" || "${COMMON}/nco_model.py" -nt "${COMMON}/nco_qw_256x16.mem" ]]; then
+        echo "=== Generating nco_qw_256x16.mem ==="
+        python3 "${COMMON}/nco_model.py"
+    fi
+}
+
+check_nco_ebr() {
+    local dither="$1"
+    local log="${OUT_DIR}/nco_d${dither}_synth.log"
+    local json="${OUT_DIR}/nco_d${dither}.json"
+    yosys -p "read_verilog -sv ${COMMON}/nco.sv; chparam -set DITHER_EN ${dither} nco; synth_ice40 -top nco -json ${json}; stat" \
+        > "${log}" 2>&1
+    local ebr_cnt
+    ebr_cnt="$(awk '/SB_RAM40_4K/ {cnt=$2} END {print cnt+0}' "${log}")"
+    if [[ "${ebr_cnt}" -ne 1 ]]; then
+        echo "ERROR: nco (DITHER_EN=${dither}) inferred ${ebr_cnt} SB_RAM40_4K EBRs (expected 1)" >&2
+        exit 1
+    fi
+    echo "PASS: nco (DITHER_EN=${dither}) inferred ${ebr_cnt} SB_RAM40_4K EBR"
+}
+
+sim_nco() {
+    ensure_nco_mem
+    echo "=== Verifying NCO Golden Model & Quarter-Wave 256x16 LUT ==="
+    python3 "${COMMON}/nco_model.py" --verify
+    echo "=== Simulating nco (P=10, DITHER_EN=0/1) ==="
+    iverilog -g2012 -o "${OUT_DIR}/nco_tb.vvp" "${COMMON}/nco.sv" "${COMMON}/nco_tb.sv"
+    vvp "${OUT_DIR}/nco_tb.vvp"
+    echo "=== Checking nco Yosys EBR inference ==="
+    check_nco_ebr 0
+    check_nco_ebr 1
+}
+
 cd "${COMMON}" # ensures $readmemh("nco_*.mem") resolves in simulation & synthesis
 
 case "${TARGET}" in
-    all|sim|synth|tx_61m|tx_122m|all_122m_ddr|sim_122m_ddr|synth_122m_ddr|tx_122m_ddr)
+    all|sim|synth|tx_61m|tx_122m|all_122m_ddr|sim_122m_ddr|synth_122m_ddr|tx_122m_ddr|nco|mem)
         ;;
     *)
-        echo "Usage: $0 [all|sim|synth|tx_61m|tx_122m|all_122m_ddr|sim_122m_ddr|synth_122m_ddr|tx_122m_ddr]" >&2
+        echo "Usage: $0 [all|sim|synth|tx_61m|tx_122m|all_122m_ddr|sim_122m_ddr|synth_122m_ddr|tx_122m_ddr|nco|mem]" >&2
         exit 2
         ;;
 esac
+
+if [[ "${TARGET}" == "mem" ]]; then
+    python3 "${COMMON}/nco_model.py" --verify
+    exit 0
+fi
+
+if [[ "${TARGET}" == "nco" || "${TARGET}" == "sim" || "${TARGET}" == "all" || "${TARGET}" == "sim_122m_ddr" || "${TARGET}" == "all_122m_ddr" ]]; then
+    sim_nco
+fi
 
 if [[ "${TARGET}" == "sim" || "${TARGET}" == "all" || "${TARGET}" == "sim_122m_ddr" || "${TARGET}" == "all_122m_ddr" ]]; then
     sim_tb "half_duplex_tx" \
@@ -99,6 +142,7 @@ if [[ "${TARGET}" == "sim" || "${TARGET}" == "all" || "${TARGET}" == "sim_122m_d
 fi
 
 if [[ "${TARGET}" == "tx_61m" || "${TARGET}" == "tx_122m" || "${TARGET}" == "synth" || "${TARGET}" == "all" || "${TARGET}" == "tx_122m_ddr" || "${TARGET}" == "synth_122m_ddr" || "${TARGET}" == "all_122m_ddr" ]]; then
+    ensure_nco_mem
     build_image_opts "${BITSTREAM_NAME}" "ddc_tx_122m_top" \
         "${COMMON}/tx_122m.pcf" "61.44" "${ROOT_DIR}/half_duplex_tx/clocks_122m.py" \
         "${COMMON}/spi_cmd_parser.sv" \
