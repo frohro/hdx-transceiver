@@ -24,6 +24,11 @@ gateware/
 │   ├── nco_model.py                    # Generates nco_qw_256x16.mem + golden P=10 / dither verification
 │   ├── nco_tb.sv                       # Self-checking TB for nco.sv (1024-step sweep, reset/latency, FFT spurs)
 │   └── nco_sine.mem / nco_cosine.mem   # Signed 8-bit 256-entry LUT files (used by nco_122m.sv)
+├── half_duplex_rx/
+│   ├── ddc_rx_top.sv                   # Half-duplex RX top (30.72M ADC -> NCO mixer -> CIC -> FIR -> I2S)
+│   ├── rx_cic_decimator.sv             # Systolic 21+20-bit 3-stage CIC decimator (R=320 @ 48k, R=160 @ 96k)
+│   ├── rx_fir_decimator.sv             # 43-tap (H0..H21) 2x inverse-CIC FIR (4x EBR delay line + 1 SB_MAC16)
+│   └── ddc_rx_top_tb.sv                # Self-checking RX TB (48/96 kHz USB/LSB, OTR irq, idle DAC)
 └── half_duplex_tx/
     ├── ddc_tx_122m_top.sv              # Half-duplex TX top (61.44M SDR default or -DDAC_DDR_122M=1 122.88M DDR)
     ├── tx_61m_datapath.sv              # Single-clock 61.44 MHz (ce_30m) I2S + FIR + CIC pipeline
@@ -40,10 +45,11 @@ gateware/
 
 Uses `common/tx_122m.pcf` and `half_duplex_tx/clocks_122m.py` (`--pre-pack`) to run internal DSP fabric at `clk_61m = 61.44 MHz`:
 
-| Bitstream (`build/*.bin`) | DAC Mode | PLL / Clocks | DSP `SB_MAC16` (`8`) | Primary Clock `clk_61m` | Notes |
+| Bitstream (`build/*.bin`) | Mode / Sample Rate | PLL / Clocks | DSP `SB_MAC16` (`8`) | Primary Clock Fmax | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `ddc_sdr_tx_61m.bin` | `61.44 MSPS` SDR *(Default)* | `DIVQ=4` $\rightarrow$ `61.44 MHz` | `5` (62%) | `71.04 MHz` (PASS at `61.44 MHz`) | Verified on Pico Dev-iCE hardware; `dac_clk` rises on `negedge clk_61m` |
-| `ddc_sdr_tx_122m.bin` | `122.88 MSPS` DDR *(`--122m`)* | `DIVQ=3` $\rightarrow$ `122.88 MHz` / 2 | `7` (87%) | `68.10 MHz` (`67.1–71.7 MHz` seeds 0–5, PASS) | Experimental MS9708 DDR overclock (`dac_odd_d1` + `posedge clk_122m` `dac_clk`, `clk_122m = 251.57 MHz`) |
+| `ddc_sdr_rx.bin` | `30.72 MSPS` ADC RX | Direct `30.72 MHz` (`flat_response.pcf`) | `3` (37%) | `38.32 MHz` (PASS at `30.72 MHz`) | `2563` LCs (48%), `5` EBRs (`1` NCO + `4` FIR); `92–111 dB` image supp |
+| `ddc_sdr_tx_61m.bin` | `61.44 MSPS` SDR TX *(Default)* | `DIVQ=4` $\rightarrow$ `61.44 MHz` | `5` (62%) | `71.04 MHz` (PASS at `61.44 MHz`) | Verified on Pico Dev-iCE hardware; `dac_clk` rises on `negedge clk_61m` |
+| `ddc_sdr_tx_122m.bin` | `122.88 MSPS` DDR TX *(`--122m`)* | `DIVQ=3` $\rightarrow$ `122.88 MHz` / 2 | `7` (87%) | `68.10 MHz` (PASS at `61.44 MHz`) | Experimental MS9708 DDR overclock (`clk_122m = 251.57 MHz`, `dac_odd_d1` + `posedge clk_122m`) |
 
 *(Keep DSP usage within `8/8` `SB_MAC16` blocks and avoid inline `= 0` `init` values on reset-free DSP registers so Yosys `ice40_dsp` does not create driver conflicts.)*
 

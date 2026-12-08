@@ -177,7 +177,7 @@ module ddc_rx_top_tb;
 
     initial begin
         #15000;
-        fcw_7m = 32'd989167977; // round(7074000 * 2^32 / 30720000)
+        fcw_7m = 32'd989016883; // round(7074000 * 2^32 / 30720000)
 
         spi_send_cmd(8'h01, fcw_7m);
         spi_send_cmd(8'h02, 32'd48000);

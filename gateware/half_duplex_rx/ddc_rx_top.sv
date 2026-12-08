@@ -142,14 +142,28 @@ module ddc_rx_top (
     );
 
     /* RECEIVE PATH (DDC): ADC -> Mixer -> 3-stage CIC -> 2x FIR -> I2S */
-    reg signed [15:0] rx_mix_i = 16'sd0;
-    reg signed [15:0] rx_mix_q = 16'sd0;
-    reg               ws_prev  = 1'b1;
+    reg signed [7:0]  mix_adc_r      = 8'sd0;
+    reg signed [7:0]  mix_cos_r      = 8'sd0;
+    reg signed [7:0]  mix_neg_sin_r  = 8'sd0;
+    reg signed [15:0] rx_mix_i_dsp   = 16'sd0;
+    reg signed [15:0] rx_mix_q_dsp   = 16'sd0;
+    reg signed [15:0] rx_mix_i       = 16'sd0;
+    reg signed [15:0] rx_mix_q       = 16'sd0;
+    reg               ws_prev        = 1'b1;
     reg               emit_phase_latched = 1'b0;
 
     wire ws_rising  = !ws_prev && i2s_ws;
     wire ws_falling = ws_prev && !i2s_ws;
     wire ws_edge    = ws_rising || ws_falling;
+
+    /* Reset-free multiplier stage so Yosys packs SB_MAC16 output registers on clk */
+    always @(posedge clk) begin
+        mix_adc_r     <= dsp_rst_n ? adc_signed : 8'sd0;
+        mix_cos_r     <= dsp_rst_n ? rx_nco_cos : 8'sd0;
+        mix_neg_sin_r <= dsp_rst_n ? (-rx_nco_sin) : 8'sd0;
+        rx_mix_i_dsp  <= mix_adc_r * mix_cos_r;
+        rx_mix_q_dsp  <= mix_adc_r * mix_neg_sin_r;
+    end
 
     always @(posedge clk or negedge dsp_rst_n) begin
         if (!dsp_rst_n) begin
@@ -158,9 +172,8 @@ module ddc_rx_top (
             ws_prev            <= 1'b1;
             emit_phase_latched <= 1'b0;
         end else begin
-            /* Complex downconversion: v(t) * (cos - j*sin) */
-            rx_mix_i <= adc_signed * rx_nco_cos;
-            rx_mix_q <= -(adc_signed * rx_nco_sin);
+            rx_mix_i <= rx_mix_i_dsp;
+            rx_mix_q <= rx_mix_q_dsp;
             ws_prev  <= i2s_ws;
             if (ws_edge)
                 emit_phase_latched <= ws_rising;
