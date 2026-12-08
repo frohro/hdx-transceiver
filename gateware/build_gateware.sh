@@ -344,16 +344,24 @@ run_rx_synth() {
 cd "${COMMON}" # ensures $readmemh("nco_*.mem") resolves in simulation & synthesis
 
 case "${TARGET}" in
-    all|sim|synth|hdx|rx|sim_rx|synth_rx|tx_61m|tx_122m|all_122m_ddr|sim_122m_ddr|synth_122m_ddr|tx_122m_ddr|nco|mem)
+    all|sim|synth|hdx|rx|sim_rx|synth_rx|tx_61m|tx_122m|tx_cic|all_122m_ddr|sim_122m_ddr|synth_122m_ddr|tx_122m_ddr|nco|mem)
         ;;
     *)
-        echo "Usage: $0 [all|sim|synth|hdx|rx|sim_rx|synth_rx|tx_61m|tx_122m|all_122m_ddr|sim_122m_ddr|synth_122m_ddr|tx_122m_ddr|nco|mem]" >&2
+        echo "Usage: $0 [all|sim|synth|hdx|rx|sim_rx|synth_rx|tx_61m|tx_122m|tx_cic|all_122m_ddr|sim_122m_ddr|synth_122m_ddr|tx_122m_ddr|nco|mem]" >&2
         exit 2
         ;;
 esac
 
 if [[ "${TARGET}" == "mem" ]]; then
     python3 "${COMMON}/nco_model.py" --verify
+    exit 0
+fi
+
+if [[ "${TARGET}" == "tx_cic" ]]; then
+    sim_tb "tx_cic" \
+        "${ROOT_DIR}/half_duplex_tx/tx_cic_tb.sv" \
+        "TX FIR -> CIC 48k/96k & reset recovery" \
+        "${ROOT_DIR}/half_duplex_tx/tx_61m_datapath.sv"
     exit 0
 fi
 
@@ -382,6 +390,10 @@ if [[ "${TARGET}" == "sim" || "${TARGET}" == "all" || "${TARGET}" == "sim_122m_d
     if [[ -n "${RX_FOUND_DIR}" ]]; then
         run_rx_sim "${RX_FOUND_DIR}"
     fi
+    sim_tb "tx_cic" \
+        "${ROOT_DIR}/half_duplex_tx/tx_cic_tb.sv" \
+        "TX FIR -> CIC 48k/96k & reset recovery" \
+        "${ROOT_DIR}/half_duplex_tx/tx_61m_datapath.sv"
     sim_tb "half_duplex_tx" \
         "${ROOT_DIR}/half_duplex_tx/ddc_tx_122m_tb.sv" \
         "${MODE_DESC}" \

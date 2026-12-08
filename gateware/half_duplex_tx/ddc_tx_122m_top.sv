@@ -149,6 +149,8 @@ module ddc_tx_122m_top (
     wire        unused_r, unused_y, unused_g;
 
     reg        rate_select_reg    = 1'b0;
+    reg [2:0]  rate_change_cnt    = 3'd0;
+    reg        dsp_rst_n          = 1'b0;
     reg        cmd_rate_valid_d1  = 1'b0;
     reg        cmd_rate_valid_d2  = 1'b0;
     reg        cmd_rate_96k_b0_r  = 1'b0;
@@ -180,6 +182,8 @@ module ddc_tx_122m_top (
     always @(posedge clk_61m or negedge internal_rst_n) begin
         if (!internal_rst_n) begin
             rate_select_reg    <= 1'b0;
+            rate_change_cnt    <= 3'd0;
+            dsp_rst_n          <= 1'b0;
             cmd_rate_valid_d1  <= 1'b0;
             cmd_rate_valid_d2  <= 1'b0;
             cmd_rate_96k_b0_r  <= 1'b0;
@@ -209,8 +213,14 @@ module ddc_tx_122m_top (
             cmd_rate_is_96_r  <= cmd_rate_0_b3_r &&
                                  ((cmd_rate_1_b2_r && cmd_rate_96k_b1_r && cmd_rate_96k_b0_r) ||
                                   (cmd_rate_0_b2_r && cmd_rate_0_b1_r   && cmd_rate_1_b0_r));
-            if (cmd_rate_valid_d2)
+            if (cmd_rate_valid_d2) begin
+                if (cmd_rate_is_96_r != rate_select_reg)
+                    rate_change_cnt <= 3'd7;
                 rate_select_reg <= cmd_rate_is_96_r;
+            end else if (rate_change_cnt != 3'd0) begin
+                rate_change_cnt <= rate_change_cnt - 3'd1;
+            end
+            dsp_rst_n <= (rate_change_cnt == 3'd0);
             if (cmd_tx_ctrl_valid) begin
                 tx_en_reg   <= cmd_tx_ctrl_val[0];
                 tx_mode_reg <= cmd_tx_ctrl_val[2:1];
@@ -278,7 +288,7 @@ module ddc_tx_122m_top (
     i2s_clock_master_61m u_clock_master (
         .clk_61m (clk_61m),
         .ce_30m  (ce_30m),
-        .reset_n (internal_rst_n),
+        .reset_n (dsp_rst_n),
         .rate_96 (rate_select_reg),
         .i2s_bck (i2s_bck),
         .i2s_ws  (i2s_ws)
@@ -290,7 +300,7 @@ module ddc_tx_122m_top (
     i2s_slave_rx_61m u_slave_rx (
         .clk_61m      (clk_61m),
         .ce_30m       (ce_30m),
-        .reset_n      (internal_rst_n),
+        .reset_n      (dsp_rst_n),
         .i2s_bck      (i2s_bck),
         .i2s_ws       (i2s_ws),
         .i2s_tx_data  (i2s_tx_data),
@@ -305,7 +315,7 @@ module ddc_tx_122m_top (
     tx_fir_interp_61m u_fir (
         .clk_61m     (clk_61m),
         .ce_30m      (ce_30m),
-        .reset_n     (internal_rst_n),
+        .reset_n     (dsp_rst_n),
         .rate_select (rate_select_reg),
         .i_in        (i2s_i),
         .q_in        (i2s_q),
@@ -320,7 +330,7 @@ module ddc_tx_122m_top (
     tx_cic_interp_61m u_cic_i (
         .clk_61m     (clk_61m),
         .ce_30m      (ce_30m),
-        .reset_n     (internal_rst_n),
+        .reset_n     (dsp_rst_n),
         .rate_select (rate_select_reg),
         .data_in     (fir_i),
         .valid_in    (fir_valid),
@@ -330,7 +340,7 @@ module ddc_tx_122m_top (
     tx_cic_interp_61m u_cic_q (
         .clk_61m     (clk_61m),
         .ce_30m      (ce_30m),
-        .reset_n     (internal_rst_n),
+        .reset_n     (dsp_rst_n),
         .rate_select (rate_select_reg),
         .data_in     (fir_q),
         .valid_in    (fir_valid),

@@ -283,10 +283,10 @@ module ddc_tx_122m_tb;
         #400000;
         measure_tone_dbfs(61440 * DAC_MULT, 14053000.0, 14047000.0, p_usb, p_lsb);
         supp_db = p_usb - p_lsb;
-        $display("%0.2fM %s IQ USB (+3 kHz @ 14.050 MHz): USB/LSB supp = %0.2f dB",
-                 DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR", supp_db);
-        if (supp_db < 40.0) begin
-            $display("FAIL: Insufficient USB suppression: %0.2f dB", supp_db);
+        $display("%0.2fM %s IQ 48k USB (+3 kHz @ 14.050 MHz): USB=%0.2f dBFS, LSB=%0.2f dBFS (supp = %0.2f dB)",
+                 DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR", p_usb, p_lsb, supp_db);
+        if (p_usb < -6.0 || supp_db < 40.0) begin
+            $display("FAIL: Insufficient 48k USB level or suppression: USB=%0.2f dBFS, supp=%0.2f dB", p_usb, supp_db);
             $fatal(1);
         end
 
@@ -294,10 +294,23 @@ module ddc_tx_122m_tb;
         #400000;
         measure_tone_dbfs(61440 * DAC_MULT, 14053000.0, 14047000.0, p_usb, p_lsb);
         supp_db = p_lsb - p_usb;
-        $display("%0.2fM %s IQ LSB (-3 kHz @ 14.050 MHz): LSB/USB supp = %0.2f dB",
-                 DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR", supp_db);
-        if (supp_db < 40.0) begin
-            $display("FAIL: Insufficient LSB suppression: %0.2f dB", supp_db);
+        $display("%0.2fM %s IQ 48k LSB (-3 kHz @ 14.050 MHz): LSB=%0.2f dBFS, USB=%0.2f dBFS (supp = %0.2f dB)",
+                 DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR", p_lsb, p_usb, supp_db);
+        if (p_lsb < -6.0 || supp_db < 40.0) begin
+            $display("FAIL: Insufficient 48k LSB level or suppression: LSB=%0.2f dBFS, supp=%0.2f dB", p_lsb, supp_db);
+            $fatal(1);
+        end
+
+        /* 2b. Verify dynamic runtime 48 kHz -> 96 kHz switch (+6 kHz USB @ 14.050 MHz) */
+        lsb_mode = 1'b0;
+        spi_send_cmd(8'h02, 32'd96000);
+        #400000;
+        measure_tone_dbfs(61440 * DAC_MULT, 14056000.0, 14044000.0, p_usb, p_lsb);
+        supp_db = p_usb - p_lsb;
+        $display("%0.2fM %s IQ 96k USB (+6 kHz @ 14.050 MHz after 48k->96k switch): USB=%0.2f dBFS, LSB=%0.2f dBFS (supp = %0.2f dB)",
+                 DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR", p_usb, p_lsb, supp_db);
+        if (p_usb < -6.0 || supp_db < 40.0) begin
+            $display("FAIL: 96k rate switch attenuated or corrupted IQ TX: USB=%0.2f dBFS, supp=%0.2f dB", p_usb, supp_db);
             $fatal(1);
         end
 

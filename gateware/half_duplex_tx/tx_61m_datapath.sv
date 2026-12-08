@@ -590,51 +590,82 @@ module tx_cic_interp_61m #(
                                 ( norm_17_r[16] && !norm_17_r[15]) ? -16'sd32768 :
                                 $signed(norm_17_r[15:0]);
 
-    /* Reset-free comb operand/subtractor & integrator pipeline registers */
+    /* Synchronous reset clears comb/pipeline registers without adding async-reset fanout,
+       ensuring rate-change resets or reset_n pulses leave zero stale comb/DC state. */
     always @(posedge clk_61m) begin
-        if (comb_en_any_r) begin
-            comb_a     <= comb_en_load_r ? {{3{comb_in_r[15]}}, comb_in_r} : comb_res;
-            comb_b_inv <= comb_en_load_r ? ~{{3{comb_d1[15]}}, comb_d1} :
-                          comb_en3_st1_r ? ~{{2{comb_d2[16]}}, comb_d2} :
-                                           ~{comb_d3[17], comb_d3};
-        end
+        if (!reset_n) begin
+            comb_in_r        <= 16'sd0;
+            comb_d1          <= 16'sd0;
+            comb_d2          <= 17'sd0;
+            comb_d3          <= 18'sd0;
+            comb_a           <= 19'd0;
+            comb_b_inv       <= 19'h7FFFF;
+            comb_c0          <= 1'b1;
+            comb_c1          <= 1'b1;
+            comb_c2          <= 1'b1;
+            comb_res         <= 19'd0;
+            stuffed_sample_r <= 19'sd0;
+            in_b_d1          <= 8'd0;
+            in_c_d1          <= 9'd0;
+            in_c_d2          <= 9'd0;
+            in_sign_d1       <= 1'b0;
+            in_sign_d2       <= 1'b0;
+            in_sign_d3       <= 1'b0;
+            i3_b_top_d1      <= 1'b0;
+            i3_b_top_d2      <= 1'b0;
+            i3_c_d1          <= 9'd0;
+            raw_slice_r      <= 16'sd0;
+            norm_lo8_r       <= 8'd0;
+            norm_c_r         <= 1'b0;
+            norm_a_hi9       <= 9'sd0;
+            norm_b_hi9       <= 9'sd0;
+            norm_hi9_r       <= 9'sd0;
+            norm_17_r        <= 17'sd0;
+        end else begin
+            if (comb_en_any_r) begin
+                comb_a     <= comb_en_load_r ? {{3{comb_in_r[15]}}, comb_in_r} : comb_res;
+                comb_b_inv <= comb_en_load_r ? ~{{3{comb_d1[15]}}, comb_d1} :
+                              comb_en3_st1_r ? ~{{2{comb_d2[16]}}, comb_d2} :
+                                               ~{comb_d3[17], comb_d3};
+            end
 
-        if (comb_en_load_r)
-            comb_d1 <= comb_in_r;
-        else if (comb_en3_st1_r)
-            comb_d2 <= $signed(comb_res[16:0]);
-        else if (comb_en3_st2_r)
-            comb_d3 <= $signed(comb_res[17:0]);
+            if (comb_en_load_r)
+                comb_d1 <= comb_in_r;
+            else if (comb_en3_st1_r)
+                comb_d2 <= $signed(comb_res[16:0]);
+            else if (comb_en3_st2_r)
+                comb_d3 <= $signed(comb_res[17:0]);
 
-        {comb_c0, comb_res[4:0]}   <= {1'b0, comb_a[4:0]}   + {1'b0, comb_b_inv[4:0]}   + 6'd1;
-        {comb_c1, comb_res[9:5]}   <= {1'b0, comb_a[9:5]}   + {1'b0, comb_b_inv[9:5]}   + {5'd0, comb_c0};
-        {comb_c2, comb_res[14:10]} <= {1'b0, comb_a[14:10]} + {1'b0, comb_b_inv[14:10]} + {5'd0, comb_c1};
-        comb_res[18:15]            <= comb_a[18:15] + comb_b_inv[18:15] + {3'd0, comb_c2};
+            {comb_c0, comb_res[4:0]}   <= {1'b0, comb_a[4:0]}   + {1'b0, comb_b_inv[4:0]}   + 6'd1;
+            {comb_c1, comb_res[9:5]}   <= {1'b0, comb_a[9:5]}   + {1'b0, comb_b_inv[9:5]}   + {5'd0, comb_c0};
+            {comb_c2, comb_res[14:10]} <= {1'b0, comb_a[14:10]} + {1'b0, comb_b_inv[14:10]} + {5'd0, comb_c1};
+            comb_res[18:15]            <= comb_a[18:15] + comb_b_inv[18:15] + {3'd0, comb_c2};
 
-        norm_hi9_r <= norm_a_hi9 + norm_b_hi9 + $signed({8'd0, norm_c_r});
+            norm_hi9_r <= norm_a_hi9 + norm_b_hi9 + $signed({8'd0, norm_c_r});
 
-        if (ce_30m) begin
-            if (valid_in)
-                comb_in_r <= data_in;
+            if (ce_30m) begin
+                if (valid_in)
+                    comb_in_r <= data_in;
 
-            stuffed_sample_r <= comb_en3_st3_r ? $signed(comb_res) : 19'sd0;
+                stuffed_sample_r <= comb_en3_st3_r ? $signed(comb_res) : 19'sd0;
 
-            in_b_d1     <= stuffed_sample_r[15:8];
-            in_c_d1     <= {{6{stuffed_sample_r[18]}}, stuffed_sample_r[18:16]};
-            in_c_d2     <= in_c_d1;
-            in_sign_d1  <= stuffed_sample_r[18];
-            in_sign_d2  <= in_sign_d1;
-            in_sign_d3  <= in_sign_d2;
+                in_b_d1     <= stuffed_sample_r[15:8];
+                in_c_d1     <= {{6{stuffed_sample_r[18]}}, stuffed_sample_r[18:16]};
+                in_c_d2     <= in_c_d1;
+                in_sign_d1  <= stuffed_sample_r[18];
+                in_sign_d2  <= in_sign_d1;
+                in_sign_d3  <= in_sign_d2;
 
-            i3_b_top_d1 <= i3_b[7];
-            i3_b_top_d2 <= i3_b_top_d1;
-            i3_c_d1     <= i3_c;
+                i3_b_top_d1 <= i3_b[7];
+                i3_b_top_d2 <= i3_b_top_d1;
+                i3_c_d1     <= i3_c;
 
-            raw_slice_r             <= rate_select ? $signed({i3_d[5:0], i3_c_d1, i3_b_top_d2}) : $signed({i3_d[7:0], i3_c_d1[8:1]});
-            {norm_c_r, norm_lo8_r}  <= {1'b0, raw_slice_r[7:0]} + {1'b0, raw_slice_r[9:2]};
-            norm_a_hi9              <= {raw_slice_r[15], raw_slice_r[15:8]};
-            norm_b_hi9              <= {{3{raw_slice_r[15]}}, raw_slice_r[15:10]};
-            norm_17_r               <= {norm_hi9_r, norm_lo8_r};
+                raw_slice_r             <= rate_select ? $signed({i3_d[5:0], i3_c_d1, i3_b_top_d2}) : $signed({i3_d[7:0], i3_c_d1[8:1]});
+                {norm_c_r, norm_lo8_r}  <= {1'b0, raw_slice_r[7:0]} + {1'b0, raw_slice_r[9:2]};
+                norm_a_hi9              <= {raw_slice_r[15], raw_slice_r[15:8]};
+                norm_b_hi9              <= {{3{raw_slice_r[15]}}, raw_slice_r[15:10]};
+                norm_17_r               <= {norm_hi9_r, norm_lo8_r};
+            end
         end
     end
 

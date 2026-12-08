@@ -36,6 +36,7 @@ gateware/
     ├── tx_upconverter_122m.sv          # 2x linear interp + pre-gain + even/odd quadrature mixers
     ├── clocks_122m.py                  # nextpnr-ice40 --pre-pack timing constraints (122.88 / 61.44 / 16 MHz)
     ├── ddc_tx_122m_tb.sv               # Self-checking RTL TB (61.44M SDR & 122.88M DDR image + USB/LSB + SPI)
+    ├── tx_cic_tb.sv                    # Self-checking FIR/CIC TB (impulse, DC gain, 48k/96k switch, reset)
     └── tx_duc_122m_model.py            # Python golden reference model for 122.88 MSPS DUC
 ```
 
@@ -105,6 +106,9 @@ Run from repo root via `gateware/build_gateware.sh` (which `cd`s into `common` s
 ```bash
 # Verify shared NCO (nco_model.py + nco_tb + 1 SB_RAM40_4K EBR check):
 ./gateware/build_gateware.sh nco
+
+# Verify TX FIR -> CIC interpolator (impulse, DC gain, 48k/96k rate switch & reset recovery):
+./gateware/build_gateware.sh tx_cic
 
 # Default verified 61.44 MSPS SDR build (builds ddc_sdr_tx_61m.bin, plus ddc_sdr_rx.bin if an RX folder is in gateware/):
 ./gateware/build_gateware.sh
