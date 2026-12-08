@@ -91,7 +91,31 @@ check_nco_ebr() {
     yosys -p "read_verilog -sv ${COMMON}/nco.sv; chparam -set DITHER_EN ${dither} nco; synth_ice40 -top nco -json ${json}; stat" \
         > "${log}" 2>&1
     local ebr_cnt
-    ebr_cnt="$(awk '/SB_RAM40_4K/ {cnt=$2} END {print cnt+0}' "${log}")"
+    ebr_cnt="$(python3 - "${json}" <<'PY'
+import json
+import sys
+from collections import Counter
+
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    data = json.load(f)
+
+mods = data.get("modules", {})
+top_mod = mods.get("nco")
+if top_mod is None:
+    for mod in mods.values():
+        attrs = mod.get("attributes", {})
+        if not attrs.get("blackbox") and attrs.get("top"):
+            top_mod = mod
+            break
+
+cells = (top_mod or {}).get("cells", {})
+counts = Counter(cell.get("type", "") for cell in cells.values())
+ebr = sum(n for t, n in counts.items() if t.startswith("SB_RAM40_4K"))
+if ebr != 1:
+    sys.stderr.write(f"nco cell counts: {dict(sorted(counts.items()))}\n")
+print(ebr)
+PY
+)"
     if [[ "${ebr_cnt}" -ne 1 ]]; then
         echo "ERROR: nco (DITHER_EN=${dither}) inferred ${ebr_cnt} SB_RAM40_4K EBRs (expected 1)" >&2
         exit 1
