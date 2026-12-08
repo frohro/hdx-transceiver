@@ -109,6 +109,11 @@ if top_mod is None:
         if not attrs.get("blackbox") and attrs.get("top"):
             top_mod = mod
             break
+if top_mod is None:
+    for mod in mods.values():
+        if not mod.get("attributes", {}).get("blackbox"):
+            top_mod = mod
+            break
 
 cells = (top_mod or {}).get("cells", {})
 counts = Counter(cell.get("type", "") for cell in cells.values())

@@ -26,7 +26,7 @@ module nco #(
     reg        out_valid = 1'b0;
 
     /* Single 256x16 quarter-wave LUT packing {sin_q0[7:0], cos_q0[7:0]} */
-    reg [15:0] qw_rom [0:255];
+    (* ram_style = "block" *) reg [15:0] qw_rom [0:255];
     reg [15:0] qw_q;
 
     initial begin
