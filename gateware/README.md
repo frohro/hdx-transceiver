@@ -100,10 +100,13 @@ Run from repo root via `gateware/build_gateware.sh` (which `cd`s into `common` s
 # Verify shared NCO (nco_model.py + nco_tb + 1 SB_RAM40_4K EBR check):
 ./gateware/build_gateware.sh nco
 
-# Default verified 61.44 MSPS SDR build (ddc_sdr_tx_61m.bin):
+# Default verified 61.44 MSPS SDR build (builds ddc_sdr_tx_61m.bin, plus ddc_sdr_rx.bin if an RX folder is in gateware/):
 ./gateware/build_gateware.sh
 
-# Experimental 122.88 MSPS DDR build (ddc_sdr_tx_122m.bin):
+# Build/simulate only an RX folder placed in gateware/ (e.g. gateware/half_duplex_rx/ -> gateware/build/ddc_sdr_rx.bin):
+./gateware/build_gateware.sh rx
+
+# Experimental 122.88 MSPS DDR build (ddc_sdr_tx_122m.bin, plus ddc_sdr_rx.bin if an RX folder is present):
 ./gateware/build_gateware.sh all_122m_ddr
 ```
 
