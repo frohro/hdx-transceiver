@@ -99,8 +99,8 @@ module tx_upconverter_122m (
         end
     end
 
-    wire signed [15:0] cw_amp   = $signed({1'b0, cw_env, 7'd0});
-    wire signed [15:0] tone_amp = 16'sd32000;
+    wire signed [15:0] cw_amp   = $signed({1'b0, cw_env, cw_env[7:1]});
+    wire signed [15:0] tone_amp = 16'sd32767;
 
     /* Two-stage 8+9-bit pipelined 2x linear baseband interpolator (30.72 -> 61.44 MSPS) */
     reg signed [15:0] i_prev = 16'sd0, q_prev = 16'sd0;
@@ -114,8 +114,13 @@ module tx_upconverter_122m (
     /* Stage 0..8 pipeline registers */
     reg signed [15:0] i_stage, q_stage;
     reg signed [15:0] i_stage_d, q_stage_d;
-    reg signed [8:0]  gain_d;
-    reg signed [24:0] i_gain_prod, q_gain_prod;
+    reg               gain_max_r;
+    reg               tx_mode_iq_r;
+    reg [7:0]         tx_gain_d1;
+    reg [8:0]         gain_base_r;
+    reg [2:0]         iq_corr_r;
+    reg signed [9:0]  gain_d;
+    reg signed [25:0] i_gain_prod, q_gain_prod;
     reg [7:0]         i_gain_lo8, q_gain_lo8;
     reg               i_gain_c, q_gain_c;
     reg [7:0]         i_gain_hi8, q_gain_hi8;
@@ -201,12 +206,17 @@ module tx_upconverter_122m (
         cos_o_d1 <= cos_odd;
         sin_o_d1 <= sin_odd;
 
-        /* Stage 1-2: Pre-gain DSP */
-        i_stage_d   <= i_stage;
-        q_stage_d   <= q_stage;
-        gain_d      <= $signed({1'b0, tx_gain});
-        i_gain_prod <= i_stage_d * gain_d;
-        q_gain_prod <= q_stage_d * gain_d;
+        /* Stage 1-2: Pre-gain DSP (tx_gain=255 -> 256/256 unity; IQ mode adds 3/128 to cancel 125/128 CIC loss -> 262*125/128 = 0.9995) */
+        i_stage_d    <= i_stage;
+        q_stage_d    <= q_stage;
+        gain_max_r   <= (tx_gain == 8'hFF);
+        tx_mode_iq_r <= (tx_mode == 2'd0);
+        tx_gain_d1   <= tx_gain;
+        gain_base_r  <= {gain_max_r, (gain_max_r ? 8'd0 : tx_gain_d1)};
+        iq_corr_r    <= tx_mode_iq_r ? (gain_max_r ? 3'd6 : ({1'b0, tx_gain_d1[7:6]} + {2'b0, tx_gain_d1[7]})) : 3'd0;
+        gain_d       <= $signed({1'b0, gain_base_r}) + $signed({7'd0, iq_corr_r});
+        i_gain_prod  <= i_stage_d * gain_d;
+        q_gain_prod  <= q_stage_d * gain_d;
 
         /* Delay NCO phase through TX_GAIN DSP + 2-stage rounding */
         cos_e_d2 <= cos_e_d1;
@@ -229,7 +239,7 @@ module tx_upconverter_122m (
         cos_o_d4               <= cos_o_d3;
         sin_o_d4               <= sin_o_d3;
 
-        /* Stage 3b: High 8-bit rounding add (gain<=255 guarantees no 16-bit overflow) */
+        /* Stage 3b: High 8-bit rounding add (gain<=256 -> carry=0 when gain=256, zero 16-bit overflow) */
         i_g       <= $signed({i_gain_hi8 + {7'd0, i_gain_c}, i_gain_lo8});
         q_g       <= $signed({q_gain_hi8 + {7'd0, q_gain_c}, q_gain_lo8});
         cos_e_d4b <= cos_e_d4;

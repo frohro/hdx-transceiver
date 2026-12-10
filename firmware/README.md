@@ -1,6 +1,6 @@
 # Dev-iCE RP2040 Half-Duplex Transceiver Firmware (`DDC SDR 0.3`)
 
-This directory contains the RP2040 C/PIO firmware, TinyUSB USB descriptors, host `.uf2` flashing & FPGA DFU utilities, and embedded FPGA bitstreams for the **Pico Dev-iCE** HF DDC/DUC SDR transceiver (**prebuilt `ddc_sdr_rx.bin` RX + source-built `61.44 MSPS` `ddc_sdr_tx_61m.bin` or `122.88 MSPS` `ddc_sdr_tx_122m.bin` TX**).
+This directory contains the RP2040 C/PIO firmware, TinyUSB USB descriptors, host `.uf2` flashing & FPGA DFU utilities, and embedded FPGA bitstreams for the **Pico Dev-iCE** HF DDC/DUC SDR transceiver (**source-built `ddc_sdr_rx.bin` RX (with prebuilt fallback in `bitstreams/`) + `61.44 MSPS` `ddc_sdr_tx_61m.bin` or `122.88 MSPS` `ddc_sdr_tx_122m.bin` TX**).
 
 ---
 
@@ -27,7 +27,7 @@ There are **two different kinds of firmware/bitstream uploads** on the Pico Dev-
 | `i2s_rx.pio` | RP2040 PIO0 SM0 program receiving 32-bit I2S slots (`WS=0` I, `WS=1` Q; 16-bit I/Q in `[31:16]`) from FPGA (`GPIO 14/15/16`) |
 | `i2s_tx.pio` | RP2040 PIO0 SM1 program transmitting 32-bit I2S slots (`WS=0` I, `WS=1` Q; 16-bit I/Q in `[31:16]`) to FPGA (`GPIO 13/15/16`) |
 | `CMakeLists.txt` / `build.sh` | CMake + `pico-sdk` + `pico-ice-sdk` + TinyUSB build scripts producing `build/ddc_sdr_61m.uf2` (default) or `build/ddc_sdr_122m.uf2` (`DAC_DDR_122M=1`) |
-| `bitstreams/ddc_sdr_rx.bin` | **Prebuilt** RX FPGA bitstream (`boot default` when `FPGA_BOOT_MODE=STORED`; not built in `gateware/`) |
+| `bitstreams/ddc_sdr_rx.bin` | Fallback prebuilt RX FPGA bitstream (`boot default` when `FPGA_BOOT_MODE=STORED` if `../gateware/build/ddc_sdr_rx.bin` is absent) |
 | `bitstreams/ddc_sdr_tx_61m.bin` / `ddc_sdr_tx_122m.bin` | Synced copy of `gateware/build/ddc_sdr_tx_{61m,122m}.bin` (swapped into CRAM on `TX,1`) |
 | `tools/bin2header.py` | Converts `.bin` FPGA bitstreams into C `uint8_t[]` headers during build |
 | `tools/dfu_fpga.py` | Sends `DFU,PREPARE` over CDC and loads a temporary bitstream into iCE40 CRAM via `dfu-util` |
@@ -44,7 +44,7 @@ There are **two different kinds of firmware/bitstream uploads** on the Pico Dev-
 - `PICO_SDK_PATH`
 - `PICO_TINYUSB_PATH` (TinyUSB `>= 0.21.0` with `AUDIO_FEEDBACK_METHOD_FIFO_COUNT`)
 - `arm-none-eabi-gcc` / `newlib` and `cmake`
-- Prebuilt `firmware/bitstreams/ddc_sdr_rx.bin`
+- `../gateware/build/ddc_sdr_rx.bin` (or fallback `firmware/bitstreams/ddc_sdr_rx.bin`)
 - `../gateware/build/ddc_sdr_tx_61m.bin` (default) or `ddc_sdr_tx_122m.bin` (`DAC_DDR_122M=1`), automatically running `../gateware/build_gateware.sh synth` if missing or older than `gateware/` sources when `yosys`/`nextpnr-ice40`/`icepack` are available
 
 If your SDKs live in custom folders, export `PICO_SDK_PATH`, `PICO_ICE_SDK_PATH`, and `PICO_TINYUSB_PATH` before running `./build.sh`.
@@ -195,7 +195,7 @@ Commands are ASCII lines (`max 79 chars`, `DDC_LINE_BUFFER_SIZE = 80`), terminat
 - `TX,<0|1>` / `TX` $\rightarrow$ Key/unkey PTT
 - `TXMODE,<IQ|CW|TONE|TEST>` / `TXMODE` $\rightarrow$ Select modulator mode (`TEST` = raw 7.68 MHz 0x00/0xFF DAC square wave)
 - `CWKEY,<0|1>` $\rightarrow$ Key/unkey CW envelope (`TXMODE,CW`)
-- `TXGAIN,<0..255>` / `TXGAIN` $\rightarrow$ Set/get TX scale
+- `TXGAIN,<0..255>` / `TXGAIN` $\rightarrow$ Set/get TX scale (`255` = exact unity `256/256`; full `S16_LE` `-32768..+32767` maps to symmetric `0x01..0xFF` DAC swing around `0x80`)
 - `TXTIMEOUT,<ms>` $\rightarrow$ Set optional TX watchdog timeout (`0` = disabled, default)
 - `RATE,<48000|96000>` $\rightarrow$ Switch I2S/DMA/FPGA sample rate
 - `REF,<0|1>` / `REF` $\rightarrow$ Set/get `GPIO 26` VNA mux

@@ -199,19 +199,26 @@ module ddc_tx_122m_tb;
         input real f1_hz,
         input real f2_hz,
         output real p1_dbfs,
-        output real p2_dbfs
+        output real p2_dbfs,
+        output integer dac_min_out,
+        output integer dac_max_out
     );
-        integer k;
+        integer k, cur;
         real acc1_i, acc1_q, acc2_i, acc2_q;
         real t_sec, ph1, ph2, v;
         real a1, a2;
         begin
             acc1_i = 0.0; acc1_q = 0.0;
             acc2_i = 0.0; acc2_q = 0.0;
+            dac_min_out = 255;
+            dac_max_out = 0;
             for (k = 0; k < num_dac_clks; k = k + 1) begin
                 @(posedge dac_clk);
+                cur = dac_data;
+                if (cur < dac_min_out) dac_min_out = cur;
+                if (cur > dac_max_out) dac_max_out = cur;
                 t_sec = k / DAC_FS_HZ;
-                v = ($itor(dac_data) - 128.0);
+                v = ($itor(cur) - 128.0);
                 ph1 = 2.0 * 3.141592653589793 * f1_hz * t_sec;
                 ph2 = 2.0 * 3.141592653589793 * f2_hz * t_sec;
                 acc1_i = acc1_i + v * $cos(ph1);
@@ -227,6 +234,7 @@ module ddc_tx_122m_tb;
     endtask
 
     real p_main, p_img, p_usb, p_lsb, supp_db;
+    integer d_min, d_max;
     reg [31:0] status_read;
     integer idx;
 
@@ -236,8 +244,9 @@ module ddc_tx_122m_tb;
 
     initial begin
         for (idx = 0; idx < PERIOD_SAMPLES; idx = idx + 1) begin
-            cos_lut[idx] = $rtoi(7500000.0 * $cos(2.0 * 3.141592653589793 * idx / PERIOD_SAMPLES));
-            sin_lut[idx] = $rtoi(7500000.0 * $sin(2.0 * 3.141592653589793 * idx / PERIOD_SAMPLES));
+            /* Full-scale 16-bit S16_LE audio left-aligned into 24-bit I2S: 32767 * 256 = 8388352 */
+            cos_lut[idx] = $rtoi(8388352.0 * $cos(2.0 * 3.141592653589793 * idx / PERIOD_SAMPLES));
+            sin_lut[idx] = $rtoi(8388352.0 * $sin(2.0 * 3.141592653589793 * idx / PERIOD_SAMPLES));
         end
 
         #15000;
@@ -246,7 +255,7 @@ module ddc_tx_122m_tb;
             $fatal(1);
         end
 
-        /* 1. Verify 20m TONE @ 14.050 MHz & SPI CMD_GET_STATUS MISO readback */
+        /* 1. Verify 20m TONE @ 14.050 MHz (full 0x01..0xFF DAC swing) & SPI CMD_GET_STATUS MISO readback */
         spi_send_cmd(8'h01, FCW_14050);
         spi_send_cmd(8'h06, 32'd255);
         spi_send_cmd(8'h05, 32'd5); /* tx_enable=1, tx_mode=2 (TONE) */
@@ -261,16 +270,16 @@ module ddc_tx_122m_tb;
             $fatal(1);
         end
 
-        measure_tone_dbfs(4096 * DAC_MULT, 14050000.0, 16670000.0, p_main, p_img);
-        $display("%0.2fM %s TONE @ 14.050 MHz: carrier=%0.2f dBFS, old 16.67 MHz image=%0.2f dBFS",
-                 DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR", p_main, p_img);
-        if (p_main < -3.0 || p_img > -40.0) begin
-            $display("FAIL: Expected strong 14.050 MHz and suppressed 16.670 MHz");
+        measure_tone_dbfs(4096 * DAC_MULT, 14050000.0, 16670000.0, p_main, p_img, d_min, d_max);
+        $display("%0.2fM %s TONE @ 14.050 MHz: carrier=%0.2f dBFS, span=0x%02X..0x%02X, old 16.67 MHz image=%0.2f dBFS",
+                 DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR", p_main, d_min, d_max, p_img);
+        if (p_main < -0.5 || p_img > -40.0 || d_min !== 8'h01 || d_max !== 8'hFF) begin
+            $display("FAIL: Expected full-range 14.050 MHz (0x01..0xFF) and suppressed 16.670 MHz");
             $fatal(1);
         end
 
         if (DAC_MULT == 2) begin
-            measure_tone_dbfs(4096 * DAC_MULT, 14050000.0, 47390000.0, p_main, p_img);
+            measure_tone_dbfs(4096 * DAC_MULT, 14050000.0, 47390000.0, p_main, p_img, d_min, d_max);
             $display("122.88M DDR 61.44M-Nyquist image check @ 47.390 MHz: %0.2f dBFS", p_img);
             if (p_img > -40.0) begin
                 $display("FAIL: Expected 47.390 MHz image suppressed in 122.88M DDR mode");
@@ -278,26 +287,28 @@ module ddc_tx_122m_tb;
             end
         end
 
-        /* 2. Verify 48 kHz IQ USB (+3 kHz) & LSB (-3 kHz) modulation @ 14.050 MHz */
+        /* 2. Verify 48 kHz IQ USB (+3 kHz) & LSB (-3 kHz) modulation @ 14.050 MHz (full 0x01..0xFF swing) */
         spi_send_cmd(8'h05, 32'd1); /* tx_enable=1, tx_mode=0 (IQ) */
         #400000;
-        measure_tone_dbfs(61440 * DAC_MULT, 14053000.0, 14047000.0, p_usb, p_lsb);
+        measure_tone_dbfs(61440 * DAC_MULT, 14053000.0, 14047000.0, p_usb, p_lsb, d_min, d_max);
         supp_db = p_usb - p_lsb;
-        $display("%0.2fM %s IQ 48k USB (+3 kHz @ 14.050 MHz): USB=%0.2f dBFS, LSB=%0.2f dBFS (supp = %0.2f dB)",
-                 DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR", p_usb, p_lsb, supp_db);
-        if (p_usb < -6.0 || supp_db < 40.0) begin
-            $display("FAIL: Insufficient 48k USB level or suppression: USB=%0.2f dBFS, supp=%0.2f dB", p_usb, supp_db);
+        $display("%0.2fM %s IQ 48k USB (+3 kHz @ 14.050 MHz): USB=%0.2f dBFS, span=0x%02X..0x%02X, LSB=%0.2f dBFS (supp = %0.2f dB)",
+                 DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR", p_usb, d_min, d_max, p_lsb, supp_db);
+        if (p_usb < -0.5 || supp_db < 40.0 || d_min > 8'h02 || d_max < 8'hFE) begin
+            $display("FAIL: Insufficient 48k USB DAC range or suppression: USB=%0.2f dBFS, span=0x%02X..0x%02X, supp=%0.2f dB",
+                     p_usb, d_min, d_max, supp_db);
             $fatal(1);
         end
 
         lsb_mode = 1'b1;
         #400000;
-        measure_tone_dbfs(61440 * DAC_MULT, 14053000.0, 14047000.0, p_usb, p_lsb);
+        measure_tone_dbfs(61440 * DAC_MULT, 14053000.0, 14047000.0, p_usb, p_lsb, d_min, d_max);
         supp_db = p_lsb - p_usb;
-        $display("%0.2fM %s IQ 48k LSB (-3 kHz @ 14.050 MHz): LSB=%0.2f dBFS, USB=%0.2f dBFS (supp = %0.2f dB)",
-                 DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR", p_lsb, p_usb, supp_db);
-        if (p_lsb < -6.0 || supp_db < 40.0) begin
-            $display("FAIL: Insufficient 48k LSB level or suppression: LSB=%0.2f dBFS, supp=%0.2f dB", p_lsb, supp_db);
+        $display("%0.2fM %s IQ 48k LSB (-3 kHz @ 14.050 MHz): LSB=%0.2f dBFS, span=0x%02X..0x%02X, USB=%0.2f dBFS (supp = %0.2f dB)",
+                 DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR", p_lsb, d_min, d_max, p_usb, supp_db);
+        if (p_lsb < -0.5 || supp_db < 40.0 || d_min > 8'h02 || d_max < 8'hFE) begin
+            $display("FAIL: Insufficient 48k LSB DAC range or suppression: LSB=%0.2f dBFS, span=0x%02X..0x%02X, supp=%0.2f dB",
+                     p_lsb, d_min, d_max, supp_db);
             $fatal(1);
         end
 
@@ -305,12 +316,24 @@ module ddc_tx_122m_tb;
         lsb_mode = 1'b0;
         spi_send_cmd(8'h02, 32'd96000);
         #400000;
-        measure_tone_dbfs(61440 * DAC_MULT, 14056000.0, 14044000.0, p_usb, p_lsb);
+        measure_tone_dbfs(61440 * DAC_MULT, 14056000.0, 14044000.0, p_usb, p_lsb, d_min, d_max);
         supp_db = p_usb - p_lsb;
-        $display("%0.2fM %s IQ 96k USB (+6 kHz @ 14.050 MHz after 48k->96k switch): USB=%0.2f dBFS, LSB=%0.2f dBFS (supp = %0.2f dB)",
-                 DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR", p_usb, p_lsb, supp_db);
-        if (p_usb < -6.0 || supp_db < 40.0) begin
-            $display("FAIL: 96k rate switch attenuated or corrupted IQ TX: USB=%0.2f dBFS, supp=%0.2f dB", p_usb, supp_db);
+        $display("%0.2fM %s IQ 96k USB (+6 kHz @ 14.050 MHz after 48k->96k switch): USB=%0.2f dBFS, span=0x%02X..0x%02X, LSB=%0.2f dBFS (supp = %0.2f dB)",
+                 DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR", p_usb, d_min, d_max, p_lsb, supp_db);
+        if (p_usb < -0.5 || supp_db < 40.0 || d_min > 8'h02 || d_max < 8'hFE) begin
+            $display("FAIL: 96k rate switch attenuated or corrupted IQ TX: USB=%0.2f dBFS, span=0x%02X..0x%02X, supp=%0.2f dB",
+                     p_usb, d_min, d_max, supp_db);
+            $fatal(1);
+        end
+
+        /* 2c. Verify CW key-down ramp reaches full symmetric DAC swing (0x01..0xFF) */
+        spi_send_cmd(8'h05, 32'd11); /* tx_enable=1, tx_mode=1 (CW), cw_key=1 */
+        #2650000;
+        measure_tone_dbfs(4096 * DAC_MULT, 14050000.0, 16670000.0, p_main, p_img, d_min, d_max);
+        $display("%0.2fM %s CW key-down @ 14.050 MHz: carrier=%0.2f dBFS, span=0x%02X..0x%02X",
+                 DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR", p_main, d_min, d_max);
+        if (p_main < -0.5 || d_min !== 8'h01 || d_max !== 8'hFF) begin
+            $display("FAIL: CW steady carrier did not reach full DAC span (0x01..0xFF)");
             $fatal(1);
         end
 
@@ -339,7 +362,7 @@ module ddc_tx_122m_tb;
             $fatal(1);
         end
 
-        $display("PASS: %0.2f MSPS %s half-duplex TX + SPI status readback verified",
+        $display("PASS: %0.2f MSPS %s half-duplex TX + full-scale DAC swing + SPI status verified",
                  DAC_FS_HZ / 1e6, (DAC_MULT == 2) ? "DDR" : "SDR");
         $finish;
     end

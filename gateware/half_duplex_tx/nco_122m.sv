@@ -34,32 +34,55 @@ module nco_122m (
         $readmemh("nco_cosine.mem", cosine_rom_odd);
     end
 
-    /* Register and round 30.72 MHz FCW to exact 122.88 MHz phase step (<= 16-bit carries) */
-    reg [31:0] fcw_r;
-    reg [15:0] fcw_lo_d1;
-    reg [15:0] fcw_lo_d2;
-    reg [15:0] fcw_hi_d1;
-    reg [15:0] fcw_hi_d2;
-    reg [15:0] rnd_lo_r;
-    reg        rnd_c_r;
-    reg [15:0] rnd_lo_d1;
-    reg [15:0] rnd_hi_r;
-    reg        sat_fcw_lo_r;
-    reg        sat_fcw_hi_r;
-    reg        sat_fcw_d1;
-    reg [31:0] step122_r;
-    reg [15:0] p_lo;
-    reg        c_e;
-    reg [15:0] p_hi;
-    reg [15:0] p_lo_d1;
-    reg        c_o;
-    reg [15:0] p_hi_e_d1;
-    reg [15:0] p_hi_e_d2;
-    reg [15:0] p_hi_o;
+    /* Register and round 30.72 MHz FCW to exact 122.88 MHz phase step (<= 16-bit carries).
+       Feedforward registers are reset-free so nextpnr packs PLBs cleanly while
+       accumulator state (p_lo, c_e, p_hi, c_o) resets asynchronously. */
+    reg [31:0] fcw_r        = 32'd0;
+    reg [15:0] fcw_lo_d1    = 16'd0;
+    reg [15:0] fcw_lo_d2    = 16'd0;
+    reg [15:0] fcw_hi_d1    = 16'd0;
+    reg [15:0] fcw_hi_d2    = 16'd0;
+    reg [15:0] rnd_lo_r     = 16'd0;
+    reg        rnd_c_r      = 1'b0;
+    reg [15:0] rnd_lo_d1    = 16'd0;
+    reg [15:0] rnd_hi_r     = 16'd0;
+    reg        sat_fcw_lo_r = 1'b0;
+    reg        sat_fcw_hi_r = 1'b0;
+    reg        sat_fcw_d1   = 1'b0;
+    reg [31:0] step122_r    = 32'd0;
+    reg [15:0] p_lo         = 16'd0;
+    reg        c_e          = 1'b0;
+    reg [15:0] p_hi         = 16'd0;
+    reg [15:0] p_lo_d1      = 16'd0;
+    reg        c_o          = 1'b0;
+    reg [15:0] p_hi_e_d1    = 16'd0;
+    reg [15:0] p_hi_e_d2    = 16'd0;
+    reg [15:0] p_hi_o       = 16'd0;
 
     wire [16:0] odd_lo_sum = {1'b0, p_lo_d1} + {1'b0, step122_r[15:0]};
 
     always @(posedge clk_61m) begin
+        fcw_r                 <= tuning_word;
+        {rnd_c_r, rnd_lo_r}   <= {1'b0, fcw_r[15:0]} + 17'd2;
+        fcw_lo_d1             <= fcw_r[15:0];
+        fcw_hi_d1             <= fcw_r[31:16];
+        sat_fcw_lo_r          <= (&fcw_r[15:2]);
+        sat_fcw_hi_r          <= (&fcw_r[31:16]);
+
+        rnd_lo_d1             <= rnd_lo_r;
+        rnd_hi_r              <= fcw_hi_d1 + {15'd0, rnd_c_r};
+        fcw_lo_d2             <= fcw_lo_d1;
+        fcw_hi_d2             <= fcw_hi_d1;
+        sat_fcw_d1            <= sat_fcw_lo_r && sat_fcw_hi_r;
+
+        step122_r             <= sat_fcw_d1 ? {2'b00, fcw_hi_d2, fcw_lo_d2[15:2]}
+                                            : {2'b00, rnd_hi_r,  rnd_lo_d1[15:2]};
+
+        p_lo_d1   <= p_lo;
+        p_hi_e_d1 <= p_hi;
+        p_hi_e_d2 <= p_hi_e_d1;
+        p_hi_o    <= p_hi_e_d1 + step122_r[31:16] + {15'd0, c_o};
+
         /* Stage 4: Reset-free registered LUT lookup packs cleanly into SB_RAM40_4K EBR */
         sine_even   <= sine_rom_even[p_hi_e_d2[15:8]];
         cosine_even <= cosine_rom_even[p_hi_e_d2[15:8]];
@@ -69,58 +92,19 @@ module nco_122m (
 
     always @(posedge clk_61m or negedge reset_n) begin
         if (!reset_n) begin
-            fcw_r       <= 32'd0;
-            fcw_lo_d1   <= 16'd0;
-            fcw_lo_d2   <= 16'd0;
-            fcw_hi_d1   <= 16'd0;
-            fcw_hi_d2   <= 16'd0;
-            rnd_lo_r    <= 16'd0;
-            rnd_c_r     <= 1'b0;
-            rnd_lo_d1   <= 16'd0;
-            rnd_hi_r    <= 16'd0;
-            sat_fcw_lo_r <= 1'b0;
-            sat_fcw_hi_r <= 1'b0;
-            sat_fcw_d1   <= 1'b0;
-            step122_r   <= 32'd0;
-            p_lo        <= 16'd0;
-            c_e         <= 1'b0;
-            p_hi        <= 16'd0;
-            p_lo_d1     <= 16'd0;
-            c_o         <= 1'b0;
-            p_hi_e_d1   <= 16'd0;
-            p_hi_e_d2   <= 16'd0;
-            p_hi_o      <= 16'd0;
+            p_lo <= 16'd0;
+            c_e  <= 1'b0;
+            p_hi <= 16'd0;
+            c_o  <= 1'b0;
         end else begin
-            fcw_r                 <= tuning_word;
-            {rnd_c_r, rnd_lo_r}   <= {1'b0, fcw_r[15:0]} + 17'd2;
-            fcw_lo_d1             <= fcw_r[15:0];
-            fcw_hi_d1             <= fcw_r[31:16];
-            sat_fcw_lo_r          <= (&fcw_r[15:2]);
-            sat_fcw_hi_r          <= (&fcw_r[31:16]);
-
-            rnd_lo_d1             <= rnd_lo_r;
-            rnd_hi_r              <= fcw_hi_d1 + {15'd0, rnd_c_r};
-            fcw_lo_d2             <= fcw_lo_d1;
-            fcw_hi_d2             <= fcw_hi_d1;
-            sat_fcw_d1            <= sat_fcw_lo_r && sat_fcw_hi_r;
-
-            step122_r             <= sat_fcw_d1 ? {2'b00, fcw_hi_d2, fcw_lo_d2[15:2]}
-                                                : {2'b00, rnd_hi_r,  rnd_lo_d1[15:2]};
-
             /* Stage 0: Low 16-bit accumulation of even phase (+2*step_122) */
             {c_e, p_lo} <= {1'b0, p_lo} + {1'b0, step122_r[14:0], 1'b0};
 
-            /* Stage 1: High 16-bit even accumulation + pipeline low half */
-            p_hi    <= p_hi + step122_r[30:15] + {15'd0, c_e};
-            p_lo_d1 <= p_lo;
+            /* Stage 1: High 16-bit even accumulation */
+            p_hi <= p_hi + step122_r[30:15] + {15'd0, c_e};
 
             /* Stage 2: Carry of odd phase (even + 1*step_122) low 16 bits */
-            c_o       <= odd_lo_sum[16];
-            p_hi_e_d1 <= p_hi;
-
-            /* Stage 3: High 16 bits of even and odd phases, time-aligned */
-            p_hi_e_d2 <= p_hi_e_d1;
-            p_hi_o    <= p_hi_e_d1 + step122_r[31:16] + {15'd0, c_o};
+            c_o <= odd_lo_sum[16];
         end
     end
 endmodule

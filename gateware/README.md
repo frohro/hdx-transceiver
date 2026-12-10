@@ -46,13 +46,13 @@ gateware/
 
 Uses `common/tx_122m.pcf` and `half_duplex_tx/clocks_122m.py` (`--pre-pack`) to run internal DSP fabric at `clk_61m = 61.44 MHz`:
 
-| Bitstream (`build/*.bin`) | Mode / Sample Rate | PLL / Clocks | DSP `SB_MAC16` (`8`) | Primary Clock Fmax | Notes |
+| Bitstream (`build/*.bin`) | Mode / Sample Rate | PLL / Clocks | LCs / EBRs / `SB_MAC16` | Primary Clock Fmax | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `ddc_sdr_rx.bin` | `30.72 MSPS` ADC RX | Direct `30.72 MHz` (`flat_response.pcf`) | `3` (37%) | `38.32 MHz` (PASS at `30.72 MHz`) | `2563` LCs (48%), `5` EBRs (`1` NCO + `4` FIR); `92–111 dB` image supp |
-| `ddc_sdr_tx_61m.bin` | `61.44 MSPS` SDR TX *(Default)* | `DIVQ=4` $\rightarrow$ `61.44 MHz` | `5` (62%) | `71.04 MHz` (PASS at `61.44 MHz`) | Verified on Pico Dev-iCE hardware; `dac_clk` rises on `negedge clk_61m` |
-| `ddc_sdr_tx_122m.bin` | `122.88 MSPS` DDR TX *(`--122m`)* | `DIVQ=3` $\rightarrow$ `122.88 MHz` / 2 | `7` (87%) | `68.10 MHz` (PASS at `61.44 MHz`) | Experimental MS9708 DDR overclock (`clk_122m = 251.57 MHz`, `dac_odd_d1` + `posedge clk_122m`) |
+| `ddc_sdr_rx.bin` | `30.72 MSPS` ADC RX | Direct `30.72 MHz` (`flat_response.pcf`) | `2563` LCs (48%), `5` EBRs, `3/8` DSP | `38.32 MHz` (PASS at `30.72 MHz`) | `1` NCO + `4` FIR EBRs; `92–111 dB` image supp; DAC idle `0x80` |
+| `ddc_sdr_tx_61m.bin` | `61.44 MSPS` SDR TX *(Default)* | `DIVQ=4` $\rightarrow$ `61.44 MHz` | `3812` LCs (72%), `2` EBRs, `5/8` DSP | `73.66 MHz` (PASS at `61.44 MHz`) | Verified on Pico Dev-iCE hardware; `dac_clk` rises on `negedge clk_61m` |
+| `ddc_sdr_tx_122m.bin` | `122.88 MSPS` DDR TX *(`--122m`)* | `DIVQ=3` $\rightarrow$ `122.88 MHz` / 2 | `4141` LCs (78%), `4` EBRs, `7/8` DSP | `66.05 MHz` (PASS at `61.44 MHz`) | MS9708 DDR (`clk_122m = 251.57 MHz`, `dac_odd_d1` + `posedge clk_122m`) |
 
-*(Keep DSP usage within `8/8` `SB_MAC16` blocks and avoid inline `= 0` `init` values on reset-free DSP registers so Yosys `ice40_dsp` does not create driver conflicts.)*
+*(Keep DSP usage within `8/8` `SB_MAC16` blocks, globals within `8/8` `SB_GB`, and avoid async resets on feedforward DSP/NCO pipeline registers so nextpnr packs iCE40 PLBs cleanly.)*
 
 ---
 
@@ -89,13 +89,15 @@ Uses `common/tx_122m.pcf` and `half_duplex_tx/clocks_122m.py` (`--pre-pack`) to 
   * Uses **Left-Justified bit timing with Philips channel order**: `WS = 0` is Left (**I**), `WS = 1` is Right (**Q**), zero dummy delay bit after `WS` transitions. `i2s_slave_rx.sv` matches a 2-stage data synchronizer with 2-cycle delays on `i2s_bck`/`i2s_ws` and outputs `sample_i`/`sample_q` (`[31:8]`).
 * **`nco.sv` (`P = 10`, `DITHER_EN = 0/1`)**: Preserves the original `clk_30m`, `reset_n`, `tuning_word`, `sine_out`, `cosine_out` interface and 1-clock latency (holding outputs at `0` while `reset_n == 0` and pre-clock). Packs `{sin(k), cos(k)}` (`k = 0..255`, $\theta_k = 2\pi k / 1024$, scaled by `127`) into a single `256 x 16` synchronous quarter-wave ROM (`nco_qw_256x16.mem`, inferred as **1 `SB_RAM40_4K` EBR**) with quadrant reconstruction in fabric. Setting `DITHER_EN = 1` enables a feedforward 32-bit LFSR (taps 32, 22, 2, 1, stepped 8 bits/cycle) that adds 8 bits of sub-LSB phase dither (`phase_acc[31:14] + lfsr[7:0]`) to break phase-truncation comb spurs without feeding noise back into `phase_acc`.
 
-### 2. Half-Duplex TX Pipeline (`half_duplex_tx/`)
+### 2. Half-Duplex TX Pipeline & Full-Scale DAC Gain Chain (`half_duplex_tx/`)
 * **PLL & Clocking (`tx_122m.pcf` + `ddc_tx_122m_top.sv`)**:
   * **Default (`61.44 MSPS` SDR)**: `SB_PLL40_CORE` (`DIVR=0, DIVF=31, DIVQ=4`) multiplies `30.72 MHz` (Pin 37) to `clk_61m = 61.44 MHz` via `SB_GB` plus synchronous `ce_30m` clock enable; `dac_data[7:0]` updates on `posedge clk_61m` and `dac_clk` rises on `negedge clk_61m` (`~8.14 ns` setup/hold/PW).
   * **DDR Option (`-DDAC_DDR_122M=1`, `122.88 MSPS` DDR)**: `SB_PLL40_CORE` (`DIVQ=3`) outputs `clk_122m = 122.88 MHz`, divided by 2 in fabric to `clk_61m = 61.44 MHz`; `dac_odd_d1` aligns `odd` samples for `negedge clk_61m` capture in `SB_IO` DDR while `dac_clk` rises on `posedge clk_122m`.
-* **Single-Clock Datapath (`tx_61m_datapath.sv`)**: Runs I2S master/slave, 2x CIC-compensating FIR (`1 SB_MAC16`), and 3-stage CIC (`R=320` @ 48 kHz, `R=160` @ 96 kHz) on `clk_61m` gated by `ce_30m`, avoiding CDC FIFOs.
-* **16+16 Pipelined Dual-Phase NCO (`nco_122m.sv`)**: Divides the `30.72 MHz`-scaled FCW by 4 internally, splits the 32-bit accumulator into a `16+16`-bit registered carry pipeline (`<=16`-bit carries), and reads `SB_RAM40_4K` EBR LUTs (`nco_sine.mem` / `nco_cosine.mem`) every `61.44 MHz` cycle.
-* **Upconverter (`tx_upconverter_122m.sv`)**: Pre-multiplies I/Q by `tx_gain` (`SB_MAC16`), linearly interpolates `(x_n + x_{n+1})/2`, drives parallel quadrature mixers (`SB_MAC16`) decoupled by async-reset fabric FFs (`prod_*_r`), and clamps idle output to `0x80`. Mode `3` (`TEST`) bypasses the NCO/DSP chain with a `7.68 MHz` `0x00`/`0xFF` square wave to verify DAC pins directly.
+* **Single-Clock Datapath (`tx_61m_datapath.sv`)**: Runs I2S master/slave, 2x CIC-compensating FIR (`1.000` passband gain, `1 SB_MAC16`), and 3-stage CIC (`R=320` @ 48 kHz, `R=160` @ 96 kHz, `5/4` normalization = `125/128` DC gain) on `clk_61m` gated by `ce_30m`, avoiding CDC FIFOs.
+* **16+16 Pipelined Dual-Phase NCO (`nco_122m.sv`)**: Divides the `30.72 MHz`-scaled FCW by 4 internally, splits the 32-bit accumulator into a `16+16`-bit registered carry pipeline (`<=16`-bit carries), and reads `SB_RAM40_4K` EBR LUTs (`nco_sine.mem` / `nco_cosine.mem`, scaled to `+-127`) every `61.44 MHz` cycle.
+* **Full-Scale Upconverter (`tx_upconverter_122m.sv`)**:
+  * **`tx_gain` mapping:** `tx_gain = 255` (`0xFF`) selects exact `256/256` (`1.000`) unity gain instead of `255/256`. In `IQ` mode (`tx_mode = 0`), adds `(gain >> 6) + (gain >> 7)` (`+6` at `255`, giving `262/256`) inside the pre-mixer `SB_MAC16` to cancel the `125/128` CIC attenuation (`262/256 * 125/128 = 0.9995`, zero 16-bit overflow).
+  * **Modes & DAC swing:** `TONE` drives `32767`, `CW` ramps `{1'b0, cw_env, cw_env[7:1]}` to `32767`, and full-scale `IQ` drives `~32750` out of the `2x` linear interpolator. After the `+-127` NCO mixer and `>> 15` rounding, Stage 8 clamps symmetrically to `[-127..+127]` (`0x01..0xFF` offset binary, `0.00 dBFS`, zero DC bias), with `0x80` idle clamp. Mode `3` (`TEST`) outputs a raw `7.68 MHz` rail-to-rail `0x00`/`0xFF` square wave.
 
 ---
 

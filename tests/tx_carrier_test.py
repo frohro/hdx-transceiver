@@ -89,7 +89,7 @@ def main():
     parser = argparse.ArgumentParser(description="Key a continuous HF carrier until stopped.")
     parser.add_argument("--port", default=None, help="CDC serial port (default: auto-detect ttyACM)")
     parser.add_argument("--freq", type=int, default=14_050_000, help="TX frequency in Hz (default: 14050000)")
-    parser.add_argument("--gain", type=int, default=128, help="TXGAIN 0..255 (default: 128; 255 = max)")
+    parser.add_argument("--gain", type=int, default=255, help="TXGAIN 0..255 (default: 255 = full DAC scale)")
     parser.add_argument(
         "--mode",
         choices=["tone", "cw", "test"],
