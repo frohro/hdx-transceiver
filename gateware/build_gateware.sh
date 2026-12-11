@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+CALLER_DIR="${PWD}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMMON="${ROOT_DIR}/common"
 OUT_DIR="${OUT_DIR:-${ROOT_DIR}/build}"
@@ -28,15 +29,67 @@ case "${TARGET}" in
         ;;
 esac
 
+TX_NCO_SEL="${TX_NCO:-${TX_NCO_SV:-${TX_NCO_P:-auto}}}"
+resolve_tx_nco() {
+    local sel="$1"
+    case "${sel}" in
+        auto|"")
+            if [[ "${DAC_DDR_122M}" == "1" ]]; then
+                echo "${ROOT_DIR}/half_duplex_tx/nco_122m_p8.sv"
+            else
+                echo "${ROOT_DIR}/half_duplex_tx/nco_122m.sv"
+            fi
+            ;;
+        p8|P8|8|nco_122m_p8.sv)
+            echo "${ROOT_DIR}/half_duplex_tx/nco_122m_p8.sv"
+            ;;
+        p10|P10|10|nco_122m.sv|nco_122m_p10.sv)
+            echo "${ROOT_DIR}/half_duplex_tx/nco_122m.sv"
+            ;;
+        *)
+            if [[ -f "${sel}" ]]; then
+                echo "$(cd "$(dirname "${sel}")" && pwd)/$(basename "${sel}")"
+            elif [[ -f "${CALLER_DIR}/${sel}" ]]; then
+                echo "$(cd "$(dirname "${CALLER_DIR}/${sel}")" && pwd)/$(basename "${sel}")"
+            elif [[ -f "${ROOT_DIR}/${sel}" ]]; then
+                echo "$(cd "$(dirname "${ROOT_DIR}/${sel}")" && pwd)/$(basename "${ROOT_DIR}/${sel}")"
+            elif [[ -f "${ROOT_DIR}/half_duplex_tx/${sel}" ]]; then
+                echo "${ROOT_DIR}/half_duplex_tx/${sel}"
+            else
+                echo "ERROR: Unknown TX_NCO selection '${sel}' (expected auto, p8, p10, or path to .sv)" >&2
+                exit 2
+            fi
+            ;;
+    esac
+}
+TX_NCO_FILE="$(resolve_tx_nco "${TX_NCO_SEL}")"
+TX_NCO_BASE="$(basename "${TX_NCO_FILE}")"
+
+RX_NCO_FILE=""
+if [[ -n "${RX_NCO_SV:-}" ]]; then
+    if [[ -f "${RX_NCO_SV}" ]]; then
+        RX_NCO_FILE="$(cd "$(dirname "${RX_NCO_SV}")" && pwd)/$(basename "${RX_NCO_SV}")"
+    elif [[ -f "${CALLER_DIR}/${RX_NCO_SV}" ]]; then
+        RX_NCO_FILE="$(cd "$(dirname "${CALLER_DIR}/${RX_NCO_SV}")" && pwd)/$(basename "${RX_NCO_SV}")"
+    elif [[ -f "${ROOT_DIR}/${RX_NCO_SV}" ]]; then
+        RX_NCO_FILE="$(cd "$(dirname "${ROOT_DIR}/${RX_NCO_SV}")" && pwd)/$(basename "${RX_NCO_SV}")"
+    elif [[ -f "${COMMON}/${RX_NCO_SV}" ]]; then
+        RX_NCO_FILE="${COMMON}/${RX_NCO_SV}"
+    else
+        echo "ERROR: RX_NCO_SV '${RX_NCO_SV}' not found" >&2
+        exit 2
+    fi
+fi
+
 VLOG_DEFS=()
 IVLOG_DEFS=()
 if [[ "${DAC_DDR_122M}" == "1" ]]; then
     VLOG_DEFS+=("-DDAC_DDR_122M=1")
     IVLOG_DEFS+=("-DDAC_DDR_122M=1")
-    MODE_DESC="122.88 MSPS DDR"
+    MODE_DESC="122.88 MSPS DDR, NCO: ${TX_NCO_BASE}"
     BITSTREAM_NAME="ddc_sdr_tx_122m"
 else
-    MODE_DESC="61.44 MSPS SDR"
+    MODE_DESC="61.44 MSPS SDR, NCO: ${TX_NCO_BASE}"
     BITSTREAM_NAME="ddc_sdr_tx_61m"
 fi
 
@@ -200,6 +253,12 @@ collect_rx_context() {
         case "${base}" in
             *tb*.sv|*tb*.v) continue ;;
         esac
+        if [[ "${base}" == "nco.sv" && -n "${RX_NCO_FILE}" ]]; then
+            if [[ -z "${rx_names[nco.sv]+_}" ]]; then
+                RX_RTL_SRCS+=("${RX_NCO_FILE}")
+            fi
+            continue
+        fi
         if [[ -z "${rx_names[${base}]+_}" ]]; then
             RX_RTL_SRCS+=("${f}")
         fi
@@ -399,7 +458,7 @@ if [[ "${TARGET}" == "sim" || "${TARGET}" == "all" || "${TARGET}" == "sim_122m_d
         "${MODE_DESC}" \
         "${COMMON}/spi_cmd_parser.sv" \
         "${ROOT_DIR}/half_duplex_tx/tx_61m_datapath.sv" \
-        "${ROOT_DIR}/half_duplex_tx/nco_122m.sv" \
+        "${TX_NCO_FILE}" \
         "${ROOT_DIR}/half_duplex_tx/tx_upconverter_122m.sv" \
         "${ROOT_DIR}/half_duplex_tx/ddc_tx_122m_top.sv"
 fi
@@ -418,7 +477,8 @@ if [[ "${TARGET}" == "tx_61m" || "${TARGET}" == "tx_122m" || "${TARGET}" == "syn
         "${MODE_DESC}" \
         "${COMMON}/spi_cmd_parser.sv" \
         "${ROOT_DIR}/half_duplex_tx/tx_61m_datapath.sv" \
-        "${ROOT_DIR}/half_duplex_tx/nco_122m.sv" \
+        "${TX_NCO_FILE}" \
         "${ROOT_DIR}/half_duplex_tx/tx_upconverter_122m.sv" \
         "${ROOT_DIR}/half_duplex_tx/ddc_tx_122m_top.sv"
+    printf '%s\n' "${TX_NCO_BASE}" > "${OUT_DIR}/.${BITSTREAM_NAME}.nco"
 fi

@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Self-contained bit-exact Python DSP golden model for the half-duplex DUC TX.
 
-Models (matching gateware/half_duplex_tx/*.sv and gateware/common/nco_qw_256x16.mem):
+Models (matching gateware/half_duplex_tx/*.sv and gateware/common/nco_*.mem):
   - tx_fir_interp_61m: 19-tap (H0..H9) 2x polyphase CIC-compensating FIR interpolator
   - tx_cic_interp_61m: 3-stage CIC interpolator (R=320 @ 48 kHz, R=160 @ 96 kHz)
     with 5/4 normalization (125/128 DC gain)
   - 2x monotonic linear interpolation (30.72 -> 61.44 MSPS)
-  - nco_122m: 32-bit dual-phase P=10 quarter-wave NCO (step_122 = round(fcw / 4))
-    using packed 256x16 nco_qw_256x16.mem + depth-1 32-bit Fibonacci LFSR dither
-    (taps 32, 30, 29, 23 stepped 16 bits/clk_61m; disjoint bytes for even/odd)
+  - nco_122m.sv (P=10 QW, default for 61.44M SDR) / nco_122m_p8.sv (P=8 FW, default for 122.88M DDR):
+    32-bit dual-phase NCO (step_122 = round(fcw / 4))
   - tx_upconverter_122m: pre-mixer TX_GAIN (255 -> 256/256 unity, +3/128 IQ
     compensation -> 262/256 * 125/128 = 0.9995), full-scale TONE/CW amplitudes
     (32767), quadrature mixer, and symmetric [-127..+127] DAC saturation
@@ -63,6 +62,27 @@ def load_qw_nco_rom(common_dir: str | None = None) -> List[Tuple[int, int]]:
     if len(entries) != 256:
         raise ValueError(f"Expected 256 entries in {path}, got {len(entries)}")
     return entries
+
+
+def load_fw_p8_nco_rom(common_dir: str | None = None) -> Tuple[List[int], List[int]]:
+    """Load 256x8 full-wave P=8 nco_sine.mem and nco_cosine.mem tables."""
+    if common_dir is None:
+        common_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "common"))
+    out: List[List[int]] = []
+    for fname in ("nco_sine.mem", "nco_cosine.mem"):
+        path = os.path.join(common_dir, fname)
+        vals: List[int] = []
+        with open(path, "r", encoding="utf-8") as fh:
+            for line in fh:
+                txt = line.strip()
+                if not txt:
+                    continue
+                v = int(txt, 16) & 0xFF
+                vals.append(v - 256 if v >= 128 else v)
+        if len(vals) != 256:
+            raise ValueError(f"Expected 256 entries in {path}, got {len(vals)}")
+        out.append(vals)
+    return out[0], out[1]
 
 
 def step_tx_lfsr_16(state: int) -> int:
@@ -162,7 +182,7 @@ class TxCicInterpolatorModel:
 
 
 class TxDuc122mModel:
-    """122.88 MSPS half-duplex DUC matching ddc_tx_122m_top.sv (P=10 QW NCO + dither)."""
+    """Half-duplex DUC model matching ddc_tx_122m_top.sv (nco_p=10 QW+dither or nco_p=8 FW)."""
 
     def __init__(
         self,
@@ -173,10 +193,13 @@ class TxDuc122mModel:
         tx_enable: bool = True,
         cw_key: bool = False,
         dither_en: bool = True,
+        nco_p: int = 10,
         common_dir: str | None = None,
     ) -> None:
         if sample_rate not in (48_000, 96_000):
             raise ValueError("sample_rate must be 48000 or 96000")
+        if nco_p not in (8, 10):
+            raise ValueError("nco_p must be 8 or 10")
         self.sample_rate = sample_rate
         self.rate_select = 1 if sample_rate == 96_000 else 0
         self.fcw_30m = frequency_to_fcw(carrier_hz)
@@ -188,9 +211,11 @@ class TxDuc122mModel:
         self.tx_mode = tx_mode & 0x03
         self.tx_enable = bool(tx_enable)
         self.cw_key = bool(cw_key)
-        self.dither_en = bool(dither_en)
+        self.nco_p = nco_p
+        self.dither_en = bool(dither_en) and (nco_p == 10)
 
-        self.qw_rom = load_qw_nco_rom(common_dir)
+        self.qw_rom = load_qw_nco_rom(common_dir) if nco_p == 10 else []
+        self.fw_sin, self.fw_cos = load_fw_p8_nco_rom(common_dir) if nco_p == 8 else ([], [])
         self.phase_acc = 0
         self.lfsr = TX_LFSR_SEED
 
@@ -235,6 +260,11 @@ class TxDuc122mModel:
         ph_e = self.phase_acc
         ph_o = (self.phase_acc + self.step_122) & 0xFFFFFFFF
         self.phase_acc = (self.phase_acc + 2 * self.step_122) & 0xFFFFFFFF
+
+        if self.nco_p == 8:
+            p8_e = (ph_e >> 24) & 0xFF
+            p8_o = (ph_o >> 24) & 0xFF
+            return (self.fw_sin[p8_e], self.fw_cos[p8_e]), (self.fw_sin[p8_o], self.fw_cos[p8_o])
 
         if self.dither_en:
             lfsr_next = step_tx_lfsr_16(self.lfsr)
@@ -305,25 +335,26 @@ def main() -> None:
         for n in range(n_bb)
     ]
 
-    model_122 = TxDuc122mModel(sample_rate=rate, carrier_hz=fc, tx_gain=255, tx_mode=0, dither_en=True)
-    dac_122 = model_122.run_dac_samples(iq_usb)
-    tail = dac_122[len(dac_122) // 3 :]
+    for label, p_val, dith in (("P=10 dithered", 10, True), ("P=8 122.88M", 8, False)):
+        model_122 = TxDuc122mModel(
+            sample_rate=rate, carrier_hz=fc, tx_gain=255, tx_mode=0, dither_en=dith, nco_p=p_val
+        )
+        dac_122 = model_122.run_dac_samples(iq_usb)
+        tail = dac_122[len(dac_122) // 3 :]
 
-    p_usb = dft_tone_db(tail, fc + f_bb, clock_hz=DAC_CLOCK_122M_HZ)
-    p_lsb = dft_tone_db(tail, fc - f_bb, clock_hz=DAC_CLOCK_122M_HZ)
-    p_old_img = dft_tone_db(tail, DAC_CLOCK_30M_HZ - (fc + f_bb), clock_hz=DAC_CLOCK_122M_HZ)
-    p_new_img = dft_tone_db(tail, DAC_CLOCK_122M_HZ - (fc + f_bb), clock_hz=DAC_CLOCK_122M_HZ)
-    print(f"122.88M IQ DAC span:            0x{min(tail):02X}..0x{max(tail):02X} ({min(tail)-128}..+{max(tail)-128})")
-    print(f"122.88M USB (14.0515 MHz):      {p_usb:.2f} dBFS")
-    print(f"122.88M LSB (14.0485 MHz):      {p_lsb:.2f} dBFS (supp: {p_usb - p_lsb:.2f} dB)")
-    print(f"Old 30.72M img (16.6685 MHz):   {p_old_img:.2f} dBFS")
-    print(f"First 122.88M Nyquist image:    {p_new_img:.2f} dBFS @ 108.8285 MHz")
+        p_usb = dft_tone_db(tail, fc + f_bb, clock_hz=DAC_CLOCK_122M_HZ)
+        p_lsb = dft_tone_db(tail, fc - f_bb, clock_hz=DAC_CLOCK_122M_HZ)
+        p_old_img = dft_tone_db(tail, DAC_CLOCK_30M_HZ - (fc + f_bb), clock_hz=DAC_CLOCK_122M_HZ)
+        p_new_img = dft_tone_db(tail, DAC_CLOCK_122M_HZ - (fc + f_bb), clock_hz=DAC_CLOCK_122M_HZ)
+        print(f"[{label}] 122.88M IQ DAC span:    0x{min(tail):02X}..0x{max(tail):02X} ({min(tail)-128}..+{max(tail)-128})")
+        print(f"[{label}] 122.88M USB (14.0515M):   {p_usb:.2f} dBFS | LSB (14.0485M): {p_lsb:.2f} dBFS (supp: {p_usb - p_lsb:.2f} dB)")
+        print(f"[{label}] Images: 30.72M={p_old_img:.2f} dBFS, 122.88M={p_new_img:.2f} dBFS")
 
-    tone = TxDuc122mModel(sample_rate=rate, carrier_hz=fc, tx_gain=255, tx_mode=2, dither_en=True)
-    dac_tone = tone.run_dac_samples([(0, 0)] * 4)
-    print(f"TONE DAC span:                  0x{min(dac_tone):02X}..0x{max(dac_tone):02X}")
-    assert min(tail) == 0x01 and max(tail) == 0xFF
-    assert min(dac_tone) == 0x01 and max(dac_tone) == 0xFF
+        tone = TxDuc122mModel(sample_rate=rate, carrier_hz=fc, tx_gain=255, tx_mode=2, dither_en=dith, nco_p=p_val)
+        dac_tone = tone.run_dac_samples([(0, 0)] * 4)
+        print(f"[{label}] TONE DAC span:          0x{min(dac_tone):02X}..0x{max(dac_tone):02X}")
+        assert min(tail) == 0x01 and max(tail) == 0xFF
+        assert min(dac_tone) == 0x01 and max(dac_tone) == 0xFF
 
 
 if __name__ == "__main__":

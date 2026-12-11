@@ -60,7 +60,9 @@ If your SDKs live in custom folders, export `PICO_SDK_PATH`, `PICO_ICE_SDK_PATH`
 `build.sh` embeds `firmware/bitstreams/ddc_sdr_rx.bin` and the matching TX bitstream directly into `firmware/build/ddc_sdr_61m.uf2` or `firmware/build/ddc_sdr_122m.uf2`.
 
 Optional environment / CMake overrides:
-- `DAC_DDR_122M=0|1` (`0` = `ddc_sdr_61m.uf2` / `61.44 MSPS` SDR, `1` = `ddc_sdr_122m.uf2` / `122.88 MSPS` DDR)
+- `DAC_DDR_122M=0|1` (`0` = `ddc_sdr_61m.uf2` / `61.44 MSPS` SDR w/ `P=10` NCO, `1` = `ddc_sdr_122m.uf2` / `122.88 MSPS` DDR w/ `P=8` NCO)
+- `TX_NCO=auto|p8|p10|/path/to/nco.sv` (override TX NCO variant; `build.sh` tracks changes automatically)
+- `RX_NCO_SV=/path/to/nco.sv` (override RX NCO `.sv` source when synthesizing `ddc_sdr_rx.bin`)
 - `FPGA_BOOT_MODE=STORED|DFU` (defaults to `STORED`)
 - `FPGA_DEFAULT_IMAGE=RX|TX` (defaults to `RX`)
 - `FPGA_RX_BITSTREAM_BIN=/path/to/rx.bin`

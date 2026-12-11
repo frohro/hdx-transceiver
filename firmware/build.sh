@@ -89,19 +89,35 @@ else
     FW_BASE_NAME="ddc_sdr_61m"
 fi
 
-# Rebuild only the selected TX bitstream from gateware/ sources if missing or stale.
+# Rebuild only the selected TX bitstream from gateware/ sources if missing, stale, or NCO selection changed.
 # (ddc_sdr_rx.bin is supplied prebuilt in firmware/bitstreams/ddc_sdr_rx.bin.)
 if [ "${FPGA_BOOT_MODE:-STORED}" != "DFU" ] && [ -f "${GATEWARE_DIR}/build_gateware.sh" ]; then
     need_gateware_synth=0
     tx_bin_path="${GATEWARE_BUILD_DIR}/${TX_TARGET_BIN}"
+    tx_nco_stamp="${GATEWARE_BUILD_DIR}/.${TX_TARGET_BIN%.bin}.nco"
+    tx_nco_req="${TX_NCO:-${TX_NCO_SV:-${TX_NCO_P:-auto}}}"
+    case "${tx_nco_req}" in
+        auto|"")
+            if [ "${DAC_DDR_122M:-0}" = "1" ]; then
+                expected_tx_nco="nco_122m_p8.sv"
+            else
+                expected_tx_nco="nco_122m.sv"
+            fi
+            ;;
+        p8|P8|8|nco_122m_p8.sv) expected_tx_nco="nco_122m_p8.sv" ;;
+        p10|P10|10|nco_122m.sv|nco_122m_p10.sv) expected_tx_nco="nco_122m.sv" ;;
+        *) expected_tx_nco="$(basename "${tx_nco_req}")" ;;
+    esac
     if [ ! -f "${tx_bin_path}" ]; then
+        need_gateware_synth=1
+    elif [ ! -f "${tx_nco_stamp}" ] || [ "$(cat "${tx_nco_stamp}" 2>/dev/null || true)" != "${expected_tx_nco}" ]; then
         need_gateware_synth=1
     elif [ -n "$(find "${GATEWARE_DIR}" -maxdepth 3 -path "${GATEWARE_BUILD_DIR}" -prune -o -type f \( -name '*.sv' -o -name '*.pcf' -o -name '*.mem' -o -name '*.py' -o -name 'build_gateware.sh' \) -newer "${tx_bin_path}" -print 2>/dev/null | head -n 1)" ]; then
         need_gateware_synth=1
     fi
     if [ "${need_gateware_synth}" -eq 1 ]; then
         if command -v yosys >/dev/null 2>&1 && command -v nextpnr-ice40 >/dev/null 2>&1 && command -v icepack >/dev/null 2>&1; then
-            echo "Synthesizing ${TX_TARGET_BIN} in ${GATEWARE_BUILD_DIR} (DAC_DDR_122M=${DAC_DDR_122M:-0})..."
+            echo "Synthesizing ${TX_TARGET_BIN} in ${GATEWARE_BUILD_DIR} (DAC_DDR_122M=${DAC_DDR_122M:-0}, TX_NCO=${expected_tx_nco})..."
             DAC_DDR_122M="${DAC_DDR_122M:-0}" bash "${GATEWARE_DIR}/build_gateware.sh" synth
         else
             echo "WARNING: ${tx_bin_path} is missing or older than gateware sources, and yosys/nextpnr-ice40/icepack were not found in PATH." >&2

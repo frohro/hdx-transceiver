@@ -13,15 +13,15 @@ The system runs standalone half-duplex RX (`ddc_sdr_rx.bin`) by default and dyna
 ├── README.md                  # Project overview & build guide (this file)
 ├── ARCHITECTURE.ipynb         # Tutorial architecture, DSP/CIC/NCO, SFDR & SVG graph guide
 ├── gateware/                  # iCE40UP5K SystemVerilog RTL, simulations & Yosys/nextpnr build
-│   ├── common/                # Shared SPI parser, I2S modules, P=10 quarter-wave NCO, PCFs
+│   ├── common/                # Shared SPI parser, I2S modules, P=10 quarter-wave NCO & P=8 LUTs, PCFs
 │   ├── half_duplex_rx/        # 30.72 MSPS DDC RX (NCO mixer -> 3-stage CIC -> 43-tap FIR -> I2S)
-│   └── half_duplex_tx/        # 61.44M SDR / 122.88M DDR DUC TX (I2S -> FIR -> CIC -> linear interp -> mixer)
+│   └── half_duplex_tx/        # 61.44M SDR (P=10 NCO) / 122.88M DDR (P=8 NCO) DUC TX
 ├── firmware/                  # RP2040 C/PIO firmware, TinyUSB UAC1/CDC/DFU, flashing tools & .uf2 build
 └── tests/                     # Hardware carrier test, one-shot build/flash script & DSP verification
 ```
 
 See the engineering manuals and interactive tutorial notebook for deep dives:
-- [`ARCHITECTURE.ipynb`](ARCHITECTURE.ipynb) — Interactive tutorial covering system block diagrams, full-scale DAC gain budget (`0x01..0xFF`), CIC/FIR math & compensation, `P=10` quarter-wave + LFSR dithered RX (`nco.sv`) and dual-phase TX (`nco_122m.sv`) NCOs, SFDR/dither/sinc roll-off plots (pure-Python + inline SVG), and architectural pros & cons
+- [`ARCHITECTURE.ipynb`](ARCHITECTURE.ipynb) — Interactive tutorial covering system block diagrams, full-scale DAC gain budget (`0x01..0xFF`), CIC/FIR math & compensation, `P=10` quarter-wave + LFSR dithered (`nco.sv` / `nco_122m.sv`) & `P=8` DDR (`nco_122m_p8.sv`) NCOs, SFDR/dither/sinc roll-off plots (pure-Python + inline SVG), and architectural pros & cons
 - [`gateware/README.md`](gateware/README.md) — FPGA architecture, pinout, resource utilization, and RTL simulations
 - [`firmware/README.md`](firmware/README.md) — USB descriptors, PIO I2S engine, CDC CLI, and flashing instructions
 - [`tests/README.md`](tests/README.md) — Live RF carrier tests, safety interlocks, and verification workflow
@@ -48,20 +48,23 @@ At full TX gain (`TXGAIN=255`, default), the TX gateware drives the full symmetr
 
 ### 1. Simulate & Build Gateware Bitstreams
 ```bash
-# Run all simulations (NCO P=10 + EBR check, RX, TX FIR->CIC, 61.44M SDR TX) & build ddc_sdr_rx.bin + ddc_sdr_tx_61m.bin:
+# Run all simulations (NCO P=10 + EBR check, RX, TX FIR->CIC, 61.44M SDR TX w/ P=10 NCO) & build ddc_sdr_rx.bin + ddc_sdr_tx_61m.bin:
 bash gateware/build_gateware.sh all
 
-# Or simulate & build the 122.88 MSPS DDR TX variant (ddc_sdr_rx.bin + ddc_sdr_tx_122m.bin):
+# Or simulate & build the 122.88 MSPS DDR TX variant (defaults to P=8 nco_122m_p8.sv for clean UP5K placement):
 bash gateware/build_gateware.sh all_122m_ddr
+
+# Optional: override which NCO .sv is used for TX (auto | p8 | p10 | /path/to/nco.sv) or RX (RX_NCO_SV=...):
+TX_NCO=p8 bash gateware/build_gateware.sh all
 ```
 
 ### 2. Build RP2040 Firmware (`.uf2`)
-`firmware/build.sh` automatically embeds both `ddc_sdr_rx.bin` and the selected TX bitstream (`ddc_sdr_tx_61m.bin` default, or `ddc_sdr_tx_122m.bin` with `DAC_DDR_122M=1`) into a single flashable `.uf2`:
+`firmware/build.sh` automatically embeds both `ddc_sdr_rx.bin` and the selected TX bitstream (`ddc_sdr_tx_61m.bin` default with `P=10` NCO, or `ddc_sdr_tx_122m.bin` with `DAC_DDR_122M=1` defaulting to `P=8` NCO) into a single flashable `.uf2`:
 ```bash
-# Default 61.44 MSPS SDR firmware -> firmware/build/ddc_sdr_61m.uf2:
+# Default 61.44 MSPS SDR firmware (P=10 dithered TX NCO) -> firmware/build/ddc_sdr_61m.uf2:
 (cd firmware && ./build.sh)
 
-# 122.88 MSPS DDR firmware -> firmware/build/ddc_sdr_122m.uf2:
+# 122.88 MSPS DDR firmware (P=8 TX NCO) -> firmware/build/ddc_sdr_122m.uf2:
 (cd firmware && DAC_DDR_122M=1 ./build.sh)
 ```
 
