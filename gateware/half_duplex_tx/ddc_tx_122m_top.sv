@@ -377,7 +377,9 @@ module ddc_tx_122m_top (
     end
 
     wire signed [7:0] nco_sin_e, nco_cos_e, nco_sin_o, nco_cos_o;
-    nco_122m u_nco (
+    nco_122m #(
+        .DITHER_EN(1)
+    ) u_nco (
         .clk_61m     (clk_61m),
         .reset_n     (internal_rst_n),
         .tuning_word (active_tx_fcw),

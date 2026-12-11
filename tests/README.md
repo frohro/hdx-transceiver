@@ -9,7 +9,7 @@ Verification scripts and hardware bring-up utilities for the **Pico Dev-iCE** ha
 | File | Hardware Needed? | What It Runs |
 | --- | --- | --- |
 | `gateware/build_gateware.sh` | None | Runs NCO (`P=10`, EBR check), RX (`ddc_rx_top_tb`), TX FIR/CIC (`tx_cic_tb`), and TX DUC (`ddc_tx_122m_tb`) Icarus Verilog simulations plus Yosys/nextpnr FPGA builds |
-| `gateware/half_duplex_tx/tx_duc_122m_model.py` | None | Self-contained Python bit-exact golden model verifying full `0x01..0xFF` DAC swing and sideband suppression at `122.88 MSPS` |
+| `gateware/half_duplex_tx/tx_duc_122m_model.py` | None | Self-contained Python bit-exact golden model (`P=10` quarter-wave + LFSR dither) verifying full `0x01..0xFF` DAC swing and `>95 dB` sideband suppression at `122.88 MSPS` |
 | `tx_carrier_test.py` | Yes (USB + RF load/attenuator) | Keys continuous `TONE`, `CW` (`CWKEY,1`), or `TEST` (`7.68 MHz` `0x00`/`0xFF` square wave) carrier at `--gain 255` (full DAC swing `0x01..0xFF`) with SPI `fpga_stat` readback while holding CDC DTR high |
 | `build_flash_test.sh` | Yes (USB + RF load/attenuator) | End-to-end gateware sim + synth (`61.44 MSPS` default or `--122m` DDR) + firmware build (`ddc_sdr_{61m,122m}.uf2`) + flash + `tx_carrier_test.py --gain 255` |
 | `test_offline_dsp_vectors.py` / `test_tx_modulation.py` | — | Legacy stage3/FDX DSP check scripts (reference `gateware/stage3_ddc_tx` and `gateware/full_duplex` from an earlier layout) |

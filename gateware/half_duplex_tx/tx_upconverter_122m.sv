@@ -126,11 +126,6 @@ module tx_upconverter_122m (
     reg [7:0]         i_gain_hi8, q_gain_hi8;
     reg signed [15:0] i_g, q_g;
     reg signed [15:0] i_g_d, q_g_d;
-    reg signed [7:0]  cos_e_d1, sin_e_d1, cos_o_d1, sin_o_d1;
-    reg signed [7:0]  cos_e_d2, sin_e_d2, cos_o_d2, sin_o_d2;
-    reg signed [7:0]  cos_e_d3, sin_e_d3, cos_o_d3, sin_o_d3;
-    reg signed [7:0]  cos_e_d4, sin_e_d4, cos_o_d4, sin_o_d4;
-    reg signed [7:0]  cos_e_d4b, sin_e_d4b, cos_o_d4b, sin_o_d4b;
     reg signed [7:0]  cos_e_d5, sin_e_d5, cos_o_d5, sin_o_d5;
     reg signed [23:0] prod_i_e, prod_q_e, prod_i_o, prod_q_o;
     reg [23:0]        prod_i_e_r, prod_q_e_inv_r, prod_i_o_r, prod_q_o_inv_r;
@@ -201,10 +196,6 @@ module tx_upconverter_122m (
                 q_stage <= q_bb_61m;
             end
         endcase
-        cos_e_d1 <= cos_even;
-        sin_e_d1 <= sin_even;
-        cos_o_d1 <= cos_odd;
-        sin_o_d1 <= sin_odd;
 
         /* Stage 1-2: Pre-gain DSP (tx_gain=255 -> 256/256 unity; IQ mode adds 3/128 to cancel 125/128 CIC loss -> 262*125/128 = 0.9995) */
         i_stage_d    <= i_stage;
@@ -218,42 +209,23 @@ module tx_upconverter_122m (
         i_gain_prod  <= i_stage_d * gain_d;
         q_gain_prod  <= q_stage_d * gain_d;
 
-        /* Delay NCO phase through TX_GAIN DSP + 2-stage rounding */
-        cos_e_d2 <= cos_e_d1;
-        sin_e_d2 <= sin_e_d1;
-        cos_o_d2 <= cos_o_d1;
-        sin_o_d2 <= sin_o_d1;
-
-        cos_e_d3 <= cos_e_d2;
-        sin_e_d3 <= sin_e_d2;
-        cos_o_d3 <= cos_o_d2;
-        sin_o_d3 <= sin_o_d2;
-
         /* Stage 3a: Low 8-bit TX_GAIN rounding + register bits [23:16] */
         {i_gain_c, i_gain_lo8} <= {1'b0, i_gain_prod[15:8]} + {8'd0, i_gain_prod[7]};
         {q_gain_c, q_gain_lo8} <= {1'b0, q_gain_prod[15:8]} + {8'd0, q_gain_prod[7]};
         i_gain_hi8             <= i_gain_prod[23:16];
         q_gain_hi8             <= q_gain_prod[23:16];
-        cos_e_d4               <= cos_e_d3;
-        sin_e_d4               <= sin_e_d3;
-        cos_o_d4               <= cos_o_d3;
-        sin_o_d4               <= sin_o_d3;
 
         /* Stage 3b: High 8-bit rounding add (gain<=256 -> carry=0 when gain=256, zero 16-bit overflow) */
         i_g       <= $signed({i_gain_hi8 + {7'd0, i_gain_c}, i_gain_lo8});
         q_g       <= $signed({q_gain_hi8 + {7'd0, q_gain_c}, q_gain_lo8});
-        cos_e_d4b <= cos_e_d4;
-        sin_e_d4b <= sin_e_d4;
-        cos_o_d4b <= cos_o_d4;
-        sin_o_d4b <= sin_o_d4;
 
         /* Stage 4-5a: Quadrature mixer DSPs */
         i_g_d       <= i_g;
         q_g_d       <= q_g;
-        cos_e_d5    <= cos_e_d4b;
-        sin_e_d5    <= sin_e_d4b;
-        cos_o_d5    <= cos_o_d4b;
-        sin_o_d5    <= sin_o_d4b;
+        cos_e_d5    <= cos_even;
+        sin_e_d5    <= sin_even;
+        cos_o_d5    <= cos_odd;
+        sin_o_d5    <= sin_odd;
         prod_i_e    <= i_g_d * cos_e_d5;
         prod_q_e    <= q_g_d * sin_e_d5;
         prod_i_o    <= i_g_d * cos_o_d5;

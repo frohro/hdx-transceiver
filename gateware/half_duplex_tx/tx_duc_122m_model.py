@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Self-contained bit-exact Python DSP golden model for the half-duplex DUC TX.
 
-Models (matching gateware/half_duplex_tx/*.sv and gateware/common/nco_*.mem):
+Models (matching gateware/half_duplex_tx/*.sv and gateware/common/nco_qw_256x16.mem):
   - tx_fir_interp_61m: 19-tap (H0..H9) 2x polyphase CIC-compensating FIR interpolator
   - tx_cic_interp_61m: 3-stage CIC interpolator (R=320 @ 48 kHz, R=160 @ 96 kHz)
     with 5/4 normalization (125/128 DC gain)
   - 2x monotonic linear interpolation (30.72 -> 61.44 MSPS)
-  - nco_122m: 32-bit polyphase phase accumulator (step_122 = round(fcw / 4))
+  - nco_122m: 32-bit dual-phase P=10 quarter-wave NCO (step_122 = round(fcw / 4))
+    using packed 256x16 nco_qw_256x16.mem + depth-1 32-bit Fibonacci LFSR dither
+    (taps 32, 30, 29, 23 stepped 16 bits/clk_61m; disjoint bytes for even/odd)
   - tx_upconverter_122m: pre-mixer TX_GAIN (255 -> 256/256 unity, +3/128 IQ
     compensation -> 262/256 * 125/128 = 0.9995), full-scale TONE/CW amplitudes
     (32767), quadrature mixer, and symmetric [-127..+127] DAC saturation
@@ -22,6 +24,7 @@ from typing import Iterable, List, Tuple
 DAC_CLOCK_30M_HZ = 30_720_000
 DAC_CLOCK_122M_HZ = 122_880_000
 COEFFS_Q2_14 = (18070, 10770, -987, -3714, 176, 1582, -29, -613, -3, 167)
+TX_LFSR_SEED = 0xACE11357
 
 
 def _sat_signed(val: int, bits: int) -> int:
@@ -38,26 +41,37 @@ def frequency_to_fcw(freq_hz: int, clock_hz: int = DAC_CLOCK_30M_HZ) -> int:
     return ((freq_hz << 32) + clock_hz // 2) // clock_hz & 0xFFFFFFFF
 
 
-def _read_hex_s8(path: str) -> List[int]:
-    vals: List[int] = []
+def load_qw_nco_rom(common_dir: str | None = None) -> List[Tuple[int, int]]:
+    """Load packed 256x16 quarter-wave LUT {sin(k), cos(k)} from nco_qw_256x16.mem."""
+    if common_dir is None:
+        common_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "common"))
+    path = os.path.join(common_dir, "nco_qw_256x16.mem")
+    entries: List[Tuple[int, int]] = []
     with open(path, "r", encoding="utf-8") as fh:
         for line in fh:
             txt = line.strip()
             if not txt:
                 continue
-            v = int(txt, 16) & 0xFF
-            vals.append(v - 256 if v >= 128 else v)
-    if len(vals) != 256:
-        raise ValueError(f"Expected 256 entries in {path}, got {len(vals)}")
-    return vals
+            w = int(txt, 16) & 0xFFFF
+            s = (w >> 8) & 0xFF
+            c = w & 0xFF
+            if s >= 128:
+                s -= 256
+            if c >= 128:
+                c -= 256
+            entries.append((s, c))
+    if len(entries) != 256:
+        raise ValueError(f"Expected 256 entries in {path}, got {len(entries)}")
+    return entries
 
 
-def load_nco_roms(common_dir: str | None = None) -> Tuple[List[int], List[int]]:
-    if common_dir is None:
-        common_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "common"))
-    sin_rom = _read_hex_s8(os.path.join(common_dir, "nco_sine.mem"))
-    cos_rom = _read_hex_s8(os.path.join(common_dir, "nco_cosine.mem"))
-    return sin_rom, cos_rom
+def step_tx_lfsr_16(state: int) -> int:
+    """Step depth-1 32-bit Fibonacci LFSR (taps 32, 30, 29, 23) left by 16 bits."""
+    s = state & 0xFFFFFFFF
+    for _ in range(16):
+        fb = ((s >> 31) ^ (s >> 29) ^ (s >> 28) ^ (s >> 22)) & 1
+        s = ((s << 1) | fb) & 0xFFFFFFFF
+    return s
 
 
 def dft_tone_db(samples: List[int], freq_hz: float, clock_hz: int = DAC_CLOCK_122M_HZ) -> float:
@@ -148,7 +162,7 @@ class TxCicInterpolatorModel:
 
 
 class TxDuc122mModel:
-    """122.88 MSPS half-duplex DUC matching ddc_tx_122m_top.sv."""
+    """122.88 MSPS half-duplex DUC matching ddc_tx_122m_top.sv (P=10 QW NCO + dither)."""
 
     def __init__(
         self,
@@ -158,6 +172,7 @@ class TxDuc122mModel:
         tx_mode: int = 0,
         tx_enable: bool = True,
         cw_key: bool = False,
+        dither_en: bool = True,
         common_dir: str | None = None,
     ) -> None:
         if sample_rate not in (48_000, 96_000):
@@ -173,9 +188,11 @@ class TxDuc122mModel:
         self.tx_mode = tx_mode & 0x03
         self.tx_enable = bool(tx_enable)
         self.cw_key = bool(cw_key)
+        self.dither_en = bool(dither_en)
 
-        self.sin_rom, self.cos_rom = load_nco_roms(common_dir)
+        self.qw_rom = load_qw_nco_rom(common_dir)
         self.phase_acc = 0
+        self.lfsr = TX_LFSR_SEED
 
         self.fir_i = TxFirInterpolatorModel()
         self.fir_q = TxFirInterpolatorModel()
@@ -202,12 +219,35 @@ class TxDuc122mModel:
             self.cw_tick += 1
         return self.cw_env
 
-    def _rf_sample(self, i_g: int, q_g: int, rf_active: bool) -> int:
-        idx = (self.phase_acc >> 24) & 0xFF
-        nco_sin = self.sin_rom[idx]
-        nco_cos = self.cos_rom[idx]
-        self.phase_acc = (self.phase_acc + self.step_122) & 0xFFFFFFFF
+    def _qw_lookup(self, phase10: int) -> Tuple[int, int]:
+        quad = (phase10 >> 8) & 0x3
+        sin_q0, cos_q0 = self.qw_rom[phase10 & 0xFF]
+        if quad == 0:
+            return sin_q0, cos_q0
+        if quad == 1:
+            return cos_q0, -sin_q0
+        if quad == 2:
+            return -sin_q0, -cos_q0
+        return -cos_q0, sin_q0
 
+    def step_nco_pair(self) -> Tuple[Tuple[int, int], Tuple[int, int]]:
+        """Advance one 61.44 MHz tick and return ((sin_e, cos_e), (sin_o, cos_o))."""
+        ph_e = self.phase_acc
+        ph_o = (self.phase_acc + self.step_122) & 0xFFFFFFFF
+        self.phase_acc = (self.phase_acc + 2 * self.step_122) & 0xFFFFFFFF
+
+        if self.dither_en:
+            lfsr_next = step_tx_lfsr_16(self.lfsr)
+            p10_e = ((((ph_e >> 14) + (self.lfsr & 0xFF)) & 0x3FFFF) >> 8) & 0x3FF
+            p10_o = ((((ph_o >> 14) + ((lfsr_next >> 8) & 0xFF)) & 0x3FFFF) >> 8) & 0x3FF
+            self.lfsr = lfsr_next
+        else:
+            p10_e = (ph_e >> 22) & 0x3FF
+            p10_o = (ph_o >> 22) & 0x3FF
+
+        return self._qw_lookup(p10_e), self._qw_lookup(p10_o)
+
+    def _mix_to_dac(self, i_g: int, q_g: int, nco_sin: int, nco_cos: int, rf_active: bool) -> int:
         rf_sum = i_g * nco_cos - q_g * nco_sin
         dac_round = (rf_sum + 16384) >> 15
         if dac_round > 127:
@@ -246,8 +286,9 @@ class TxDuc122mModel:
 
                     i_g = _sat_signed((i_val * gain_mult + 128) >> 8, 16)
                     q_g = _sat_signed((q_val * gain_mult + 128) >> 8, 16)
-                    dac_out.append(self._rf_sample(i_g, q_g, rf_active))
-                    dac_out.append(self._rf_sample(i_g, q_g, rf_active))
+                    (sin_e, cos_e), (sin_o, cos_o) = self.step_nco_pair()
+                    dac_out.append(self._mix_to_dac(i_g, q_g, sin_e, cos_e, rf_active))
+                    dac_out.append(self._mix_to_dac(i_g, q_g, sin_o, cos_o, rf_active))
         return dac_out
 
 
@@ -256,7 +297,6 @@ def main() -> None:
     f_bb = 1500.0
     rate = 48_000
     n_bb = 48
-    scale = 32767 << 8  # Full-scale S16_LE left-aligned to 24-bit I2S
     iq_usb = [
         (
             (int(32767 * math.cos(2.0 * math.pi * f_bb * n / rate)) << 8),
@@ -264,9 +304,8 @@ def main() -> None:
         )
         for n in range(n_bb)
     ]
-    _ = scale
 
-    model_122 = TxDuc122mModel(sample_rate=rate, carrier_hz=fc, tx_gain=255, tx_mode=0)
+    model_122 = TxDuc122mModel(sample_rate=rate, carrier_hz=fc, tx_gain=255, tx_mode=0, dither_en=True)
     dac_122 = model_122.run_dac_samples(iq_usb)
     tail = dac_122[len(dac_122) // 3 :]
 
@@ -280,7 +319,7 @@ def main() -> None:
     print(f"Old 30.72M img (16.6685 MHz):   {p_old_img:.2f} dBFS")
     print(f"First 122.88M Nyquist image:    {p_new_img:.2f} dBFS @ 108.8285 MHz")
 
-    tone = TxDuc122mModel(sample_rate=rate, carrier_hz=fc, tx_gain=255, tx_mode=2)
+    tone = TxDuc122mModel(sample_rate=rate, carrier_hz=fc, tx_gain=255, tx_mode=2, dither_en=True)
     dac_tone = tone.run_dac_samples([(0, 0)] * 4)
     print(f"TONE DAC span:                  0x{min(dac_tone):02X}..0x{max(dac_tone):02X}")
     assert min(tail) == 0x01 and max(tail) == 0xFF
