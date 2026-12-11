@@ -11,6 +11,7 @@ The system runs standalone half-duplex RX (`ddc_sdr_rx.bin`) by default and dyna
 ```text
 .
 ├── README.md                  # Project overview & build guide (this file)
+├── ARCHITECTURE.ipynb         # Tutorial architecture, DSP/CIC/NCO, SFDR & SVG graph guide
 ├── gateware/                  # iCE40UP5K SystemVerilog RTL, simulations & Yosys/nextpnr build
 │   ├── common/                # Shared SPI parser, I2S modules, P=10 quarter-wave NCO, PCFs
 │   ├── half_duplex_rx/        # 30.72 MSPS DDC RX (NCO mixer -> 3-stage CIC -> 43-tap FIR -> I2S)
@@ -19,7 +20,8 @@ The system runs standalone half-duplex RX (`ddc_sdr_rx.bin`) by default and dyna
 └── tests/                     # Hardware carrier test, one-shot build/flash script & DSP verification
 ```
 
-See the sub-directory manuals for detailed architecture notes:
+See the engineering manuals and interactive tutorial notebook for deep dives:
+- [`ARCHITECTURE.ipynb`](ARCHITECTURE.ipynb) — Interactive tutorial covering system block diagrams, full-scale DAC gain budget (`0x01..0xFF`), CIC/FIR math & compensation, `P=10` quarter-wave vs. `nco_122m` dual-phase NCOs, SFDR/dither/sinc roll-off plots (pure-Python + inline SVG), and architectural pros & cons
 - [`gateware/README.md`](gateware/README.md) — FPGA architecture, pinout, resource utilization, and RTL simulations
 - [`firmware/README.md`](firmware/README.md) — USB descriptors, PIO I2S engine, CDC CLI, and flashing instructions
 - [`tests/README.md`](tests/README.md) — Live RF carrier tests, safety interlocks, and verification workflow

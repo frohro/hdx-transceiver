@@ -114,6 +114,8 @@ On power cycle (or `FPGA,LOAD,RX`), the FPGA reverts to the bitstream stored ins
 
 ## Architecture Deep Dive
 
+For the full end-to-end hardware, gateware DSP (CIC/FIR/NCO), full-scale `0x01..0xFF` DAC gain chain, SFDR analysis, and system pros/cons tutorial, see [`../ARCHITECTURE.ipynb`](../ARCHITECTURE.ipynb).
+
 ### 1. USB Composite Device & UAC1 Descriptors (`usb_descriptors.c`, `tusb_config.h`)
 
 The firmware enumerates as VID:PID **`1209:b1c0`** (`Manufacturer: "WWU CPTR 480"`, `Product: "DDC SDR 2026"`) with 6 USB interfaces (`CONFIG_TOTAL_LEN = 396`, `_Static_assert`-checked at compile time):

@@ -1,6 +1,6 @@
 # Dev-iCE Transceiver Test Suite
 
-Verification scripts and hardware bring-up utilities for the **Pico Dev-iCE** half-duplex HF DDC/DUC transceiver (`61.44 MSPS` SDR default and `122.88 MSPS` DDR).
+Verification scripts and hardware bring-up utilities for the **Pico Dev-iCE** half-duplex HF DDC/DUC transceiver (`61.44 MSPS` SDR default and `122.88 MSPS` DDR). For the full DSP architecture, CIC/NCO design analysis, and SFDR plots, see [`../ARCHITECTURE.ipynb`](../ARCHITECTURE.ipynb).
 
 ---
 

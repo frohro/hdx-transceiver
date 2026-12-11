@@ -1,8 +1,10 @@
-# Dev-iCE iCE40UP5K-SG48 — Half-Duplex TX Gateware (`61.44 MSPS` SDR / `122.88 MSPS` DDR)
+# Dev-iCE iCE40UP5K-SG48 — Half-Duplex RX/TX Gateware (`30.72 MSPS` RX / `61.44 & 122.88 MSPS` TX)
 
-SystemVerilog gateware for the **Lattice iCE40UP5K-SG48** FPGA on the **Pico Dev-iCE** board, implementing the **Half-Duplex DUC Transmitter** (`ddc_tx_122m_top`):
+SystemVerilog gateware for the **Lattice iCE40UP5K-SG48** FPGA on the **Pico Dev-iCE** board, implementing the **Half-Duplex DDC Receiver** (`ddc_rx_top`) and **DUC Transmitter** (`ddc_tx_122m_top`):
 - **Default (`DAC_DDR_122M=0` $\rightarrow$ `ddc_sdr_tx_61m.bin`, verified on hardware):** `61.44 MSPS` SDR DAC output, pushing the 20m (`14.050 MHz`) first Nyquist image from `16.67 MHz` up to `47.39 MHz`.
 - **Optional (`DAC_DDR_122M=1` $\rightarrow$ `ddc_sdr_tx_122m.bin`, experimental):** `122.88 MSPS` DDR DAC output (`dac_odd_d1` half-cycle alignment + `posedge clk_122m` `dac_clk`), pushing the first Nyquist image up to `108.83 MHz`.
+
+> **Complete Architecture & DSP Guide:** See [`../ARCHITECTURE.ipynb`](../ARCHITECTURE.ipynb) for the full tutorial on the half-duplex RX/TX signal chain, full-scale `0x01..0xFF` DAC calibration, CIC bit-growth & inverse-sinc FIR compensation, `P=10` quarter-wave vs. `nco_122m` NCO designs, SFDR/LFSR dither FFT plots, and architectural trade-offs.
 
 ---
 
