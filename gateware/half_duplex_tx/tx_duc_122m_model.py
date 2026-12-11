@@ -24,6 +24,7 @@ DAC_CLOCK_30M_HZ = 30_720_000
 DAC_CLOCK_122M_HZ = 122_880_000
 COEFFS_Q2_14 = (18070, 10770, -987, -3714, 176, 1582, -29, -613, -3, 167)
 TX_LFSR_SEED = 0xACE11357
+TX_P8_LFSR_SEED = 0xACE15
 
 
 def _sat_signed(val: int, bits: int) -> int:
@@ -91,6 +92,15 @@ def step_tx_lfsr_16(state: int) -> int:
     for _ in range(16):
         fb = ((s >> 31) ^ (s >> 29) ^ (s >> 28) ^ (s >> 22)) & 1
         s = ((s << 1) | fb) & 0xFFFFFFFF
+    return s
+
+
+def step_p8_lfsr_8(state: int) -> int:
+    """Step 20-bit Fibonacci LFSR (taps 20, 17) left by 8 bits (matches nco_122m_p8.sv)."""
+    s = state & 0xFFFFF
+    for _ in range(8):
+        fb = ((s >> 19) ^ (s >> 16)) & 1
+        s = ((s << 1) | fb) & 0xFFFFF
     return s
 
 
@@ -182,7 +192,7 @@ class TxCicInterpolatorModel:
 
 
 class TxDuc122mModel:
-    """Half-duplex DUC model matching ddc_tx_122m_top.sv (nco_p=10 QW+dither or nco_p=8 FW)."""
+    """Half-duplex DUC model matching ddc_tx_122m_top.sv (nco_p=10 QW+dither or nco_p=8 FW+dither)."""
 
     def __init__(
         self,
@@ -212,12 +222,13 @@ class TxDuc122mModel:
         self.tx_enable = bool(tx_enable)
         self.cw_key = bool(cw_key)
         self.nco_p = nco_p
-        self.dither_en = bool(dither_en) and (nco_p == 10)
+        self.dither_en = bool(dither_en)
 
         self.qw_rom = load_qw_nco_rom(common_dir) if nco_p == 10 else []
         self.fw_sin, self.fw_cos = load_fw_p8_nco_rom(common_dir) if nco_p == 8 else ([], [])
         self.phase_acc = 0
         self.lfsr = TX_LFSR_SEED
+        self.lfsr_p8 = TX_P8_LFSR_SEED
 
         self.fir_i = TxFirInterpolatorModel()
         self.fir_q = TxFirInterpolatorModel()
@@ -262,8 +273,14 @@ class TxDuc122mModel:
         self.phase_acc = (self.phase_acc + 2 * self.step_122) & 0xFFFFFFFF
 
         if self.nco_p == 8:
-            p8_e = (ph_e >> 24) & 0xFF
-            p8_o = (ph_o >> 24) & 0xFF
+            if self.dither_en:
+                lfsr_next = step_p8_lfsr_8(self.lfsr_p8)
+                p8_e = ((((ph_e >> 20) + (self.lfsr_p8 & 0xF)) & 0xFFF) >> 4) & 0xFF
+                p8_o = ((((ph_o >> 20) + ((lfsr_next >> 4) & 0xF)) & 0xFFF) >> 4) & 0xFF
+                self.lfsr_p8 = lfsr_next
+            else:
+                p8_e = (ph_e >> 24) & 0xFF
+                p8_o = (ph_o >> 24) & 0xFF
             return (self.fw_sin[p8_e], self.fw_cos[p8_e]), (self.fw_sin[p8_o], self.fw_cos[p8_o])
 
         if self.dither_en:
@@ -335,7 +352,7 @@ def main() -> None:
         for n in range(n_bb)
     ]
 
-    for label, p_val, dith in (("P=10 dithered", 10, True), ("P=8 122.88M", 8, False)):
+    for label, p_val, dith in (("P=10 dithered", 10, True), ("P=8 dithered", 8, True)):
         model_122 = TxDuc122mModel(
             sample_rate=rate, carrier_hz=fc, tx_gain=255, tx_mode=0, dither_en=dith, nco_p=p_val
         )

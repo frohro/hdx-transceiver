@@ -21,7 +21,7 @@ The system runs standalone half-duplex RX (`ddc_sdr_rx.bin`) by default and dyna
 ```
 
 See the engineering manuals and interactive tutorial notebook for deep dives:
-- [`ARCHITECTURE.ipynb`](ARCHITECTURE.ipynb) — Interactive tutorial covering system block diagrams, full-scale DAC gain budget (`0x01..0xFF`), CIC/FIR math & compensation, `P=10` quarter-wave + LFSR dithered (`nco.sv` / `nco_122m.sv`) & `P=8` DDR (`nco_122m_p8.sv`) NCOs, SFDR/dither/sinc roll-off plots (pure-Python + inline SVG), and architectural pros & cons
+- [`ARCHITECTURE.ipynb`](ARCHITECTURE.ipynb) — Interactive tutorial covering system block diagrams, full-scale DAC gain budget (`0x01..0xFF`), CIC/FIR math & compensation, `P=10` quarter-wave + LFSR dithered (`nco.sv` / `nco_122m.sv`) & `P=8` DDR dithered (`nco_122m_p8.sv`) NCOs, SFDR/dither/sinc roll-off plots (pure-Python + inline SVG), and architectural pros & cons
 - [`gateware/README.md`](gateware/README.md) — FPGA architecture, pinout, resource utilization, and RTL simulations
 - [`firmware/README.md`](firmware/README.md) — USB descriptors, PIO I2S engine, CDC CLI, and flashing instructions
 - [`tests/README.md`](tests/README.md) — Live RF carrier tests, safety interlocks, and verification workflow

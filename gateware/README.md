@@ -2,7 +2,7 @@
 
 SystemVerilog gateware for the **Lattice iCE40UP5K-SG48** FPGA on the **Pico Dev-iCE** board, implementing the **Half-Duplex DDC Receiver** (`ddc_rx_top`) and **DUC Transmitter** (`ddc_tx_122m_top`):
 - **Default (`DAC_DDR_122M=0` $\rightarrow$ `ddc_sdr_tx_61m.bin`, verified on hardware):** `61.44 MSPS` SDR DAC output using the `P=10` quarter-wave + LFSR dithered NCO (`nco_122m.sv`), pushing the 20m (`14.050 MHz`) first Nyquist image from `16.67 MHz` up to `47.39 MHz`.
-- **Optional (`DAC_DDR_122M=1` $\rightarrow$ `ddc_sdr_tx_122m.bin`, experimental):** `122.88 MSPS` DDR DAC output (`dac_odd_d1` half-cycle alignment + `posedge clk_122m` `dac_clk`) defaulting to the lightweight `P=8` full-wave NCO (`nco_122m_p8.sv`) for comfortable iCE40UP5K placement (`76%` LCs, `68.51 MHz`), pushing the first Nyquist image up to `108.83 MHz`.
+- **Optional (`DAC_DDR_122M=1` $\rightarrow$ `ddc_sdr_tx_122m.bin`, experimental):** `122.88 MSPS` DDR DAC output (`dac_odd_d1` half-cycle alignment + `posedge clk_122m` `dac_clk`) defaulting to the dithered `P=8` full-wave NCO (`nco_122m_p8.sv`) for comfortable iCE40UP5K placement (`76%` LCs, `68.29 MHz`), pushing the first Nyquist image up to `108.83 MHz`.
 
 > **Complete Architecture & DSP Guide:** See [`../ARCHITECTURE.ipynb`](../ARCHITECTURE.ipynb) for the full tutorial on the half-duplex RX/TX signal chain, full-scale `0x01..0xFF` DAC calibration, CIC bit-growth & inverse-sinc FIR compensation, RX `nco.sv` & TX `nco_122m.sv` (`P=10`) / `nco_122m_p8.sv` (`P=8`) NCOs, SFDR/LFSR dither FFT plots, and architectural trade-offs.
 
@@ -35,7 +35,7 @@ gateware/
     ├── ddc_tx_122m_top.sv              # Half-duplex TX top (61.44M SDR default or -DDAC_DDR_122M=1 122.88M DDR)
     ├── tx_61m_datapath.sv              # Single-clock 61.44 MHz (ce_30m) I2S + FIR + CIC pipeline
     ├── nco_122m.sv                     # 16+16 dual-phase P=10 QW NCO (nco_qw_256x16.mem + depth-1 LFSR, default 61.44M SDR)
-    ├── nco_122m_p8.sv                  # 16+16 dual-phase P=8 FW NCO (nco_sine/cosine.mem, default 122.88M DDR)
+    ├── nco_122m_p8.sv                  # 16+16 dual-phase P=8 FW NCO (nco_sine/cosine.mem + 20b LFSR dither, default 122.88M DDR)
     ├── tx_upconverter_122m.sv          # 2x linear interp + pre-gain + even/odd quadrature mixers
     ├── clocks_122m.py                  # nextpnr-ice40 --pre-pack timing constraints (122.88 / 61.44 / 16 MHz)
     ├── ddc_tx_122m_tb.sv               # Self-checking RTL TB (61.44M SDR & 122.88M DDR image + USB/LSB + SPI)
@@ -53,7 +53,7 @@ Uses `common/tx_122m.pcf` and `half_duplex_tx/clocks_122m.py` (`--pre-pack`) to 
 | --- | --- | --- | --- | --- | --- |
 | `ddc_sdr_rx.bin` | `30.72 MSPS` ADC RX | Direct `30.72 MHz` (`flat_response.pcf`) | `2563` LCs (48%), `5` EBRs, `3/8` DSP | `38.32 MHz` (PASS at `30.72 MHz`) | `1` NCO + `4` FIR EBRs; `92–111 dB` image supp; DAC idle `0x80` |
 | `ddc_sdr_tx_61m.bin` | `61.44 MSPS` SDR TX *(Default)* | `DIVQ=4` $\rightarrow$ `61.44 MHz` | `3869` LCs (73%), `1` EBR, `5/8` DSP | `70.71 MHz` (PASS at `61.44 MHz`) | Verified on hardware; `P=10` QW dithered NCO (`nco_122m.sv`, `1` EBR) |
-| `ddc_sdr_tx_122m.bin` | `122.88 MSPS` DDR TX *(`--122m`)* | `DIVQ=3` $\rightarrow$ `122.88 MHz` / 2 | `4028` LCs (76%), `4` EBRs, `7/8` DSP | `68.51 MHz` (PASS at `61.44 MHz`) | MS9708 DDR (`clk_122m = 251.57 MHz`); defaults to `P=8` NCO (`nco_122m_p8.sv`) |
+| `ddc_sdr_tx_122m.bin` | `122.88 MSPS` DDR TX *(`--122m`)* | `DIVQ=3` $\rightarrow$ `122.88 MHz` / 2 | `4030` LCs (76%), `4` EBRs, `7/8` DSP | `68.29 MHz` (PASS at `61.44 MHz`) | MS9708 DDR (`clk_122m = 251.57 MHz`); defaults to `P=8` NCO (`nco_122m_p8.sv`) + 20b LFSR dither |
 
 *(Keep DSP usage within `8/8` `SB_MAC16` blocks, globals within `8/8` `SB_GB`, and avoid async resets on feedforward DSP/NCO pipeline registers so nextpnr packs iCE40 PLBs cleanly.)*
 
@@ -97,7 +97,7 @@ Uses `common/tx_122m.pcf` and `half_duplex_tx/clocks_122m.py` (`--pre-pack`) to 
   * **Default (`61.44 MSPS` SDR)**: `SB_PLL40_CORE` (`DIVR=0, DIVF=31, DIVQ=4`) multiplies `30.72 MHz` (Pin 37) to `clk_61m = 61.44 MHz` via `SB_GB` plus synchronous `ce_30m` clock enable; `dac_data[7:0]` updates on `posedge clk_61m` and `dac_clk` rises on `negedge clk_61m` (`~8.14 ns` setup/hold/PW).
   * **DDR Option (`-DDAC_DDR_122M=1`, `122.88 MSPS` DDR)**: `SB_PLL40_CORE` (`DIVQ=3`) outputs `clk_122m = 122.88 MHz`, divided by 2 in fabric to `clk_61m = 61.44 MHz`; `dac_odd_d1` aligns `odd` samples for `negedge clk_61m` capture in `SB_IO` DDR while `dac_clk` rises on `posedge clk_122m`.
 * **Single-Clock Datapath (`tx_61m_datapath.sv`)**: Runs I2S master/slave, 2x CIC-compensating FIR (`1.000` passband gain, `1 SB_MAC16`), and 3-stage CIC (`R=320` @ 48 kHz, `R=160` @ 96 kHz, `5/4` normalization = `125/128` DC gain) on `clk_61m` gated by `ce_30m`, avoiding CDC FIFOs.
-* **16+16 Pipelined Dual-Phase TX NCO (`nco_122m.sv` / `nco_122m_p8.sv`)**: Both divide the `30.72 MHz`-scaled FCW by 4 internally (`round(fcw/4)`) and split the 32-bit accumulator into a `16+16`-bit registered carry pipeline (`<=16`-bit carries). By default, `61.44 MSPS SDR` uses **`nco_122m.sv` (`P = 10` quarter-wave `256x16` `nco_qw_256x16.mem`, `1 EBR` + depth-1 `32,30,29,23` LFSR dither)**, while `122.88 MSPS DDR` uses **`nco_122m_p8.sv` (`P = 8` full-wave `256x8` `nco_sine.mem`/`nco_cosine.mem`, `4 EBRs`, zero quadrant/dither fabric)** so DDR places comfortably well under the UP5K LC limit (`76%` vs. `79%`). Override with `TX_NCO=p8|p10|/path/to/nco.sv`.
+* **16+16 Pipelined Dual-Phase TX NCO (`nco_122m.sv` / `nco_122m_p8.sv`)**: Both divide the `30.72 MHz`-scaled FCW by 4 internally (`round(fcw/4)`) and split the 32-bit accumulator into a `16+16`-bit registered carry pipeline (`<=16`-bit carries). By default, `61.44 MSPS SDR` uses **`nco_122m.sv` (`P = 10` quarter-wave `256x16` `nco_qw_256x16.mem`, `1 EBR` + depth-1 `32,30,29,23` LFSR dither)**, while `122.88 MSPS DDR` uses **`nco_122m_p8.sv` (`P = 8` full-wave `256x8` `nco_sine.mem`/`nco_cosine.mem`, `4 EBRs`, plus a 20-bit `(20,17)` LFSR stepped 8 bits/clk and zero-carry LUT4 4-bit dither)** so DDR suppresses `P=8` phase-truncation combs (`48.1 -> 61.2 dBc` SFDR) while staying at `4030` LCs (`76%`) and placing cleanly across seeds. Override with `TX_NCO=p8|p10|/path/to/nco.sv`.
 * **Full-Scale Upconverter (`tx_upconverter_122m.sv`)**:
   * **`tx_gain` mapping:** `tx_gain = 255` (`0xFF`) selects exact `256/256` (`1.000`) unity gain instead of `255/256`. In `IQ` mode (`tx_mode = 0`), adds `(gain >> 6) + (gain >> 7)` (`+6` at `255`, giving `262/256`) inside the pre-mixer `SB_MAC16` to cancel the `125/128` CIC attenuation (`262/256 * 125/128 = 0.9995`, zero 16-bit overflow).
   * **Modes & DAC swing:** `TONE` drives `32767`, `CW` ramps `{1'b0, cw_env, cw_env[7:1]}` to `32767`, and full-scale `IQ` drives `~32750` out of the `2x` linear interpolator. After the `+-127` NCO mixer and `>> 15` rounding, Stage 8 clamps symmetrically to `[-127..+127]` (`0x01..0xFF` offset binary, `0.00 dBFS`, zero DC bias), with `0x80` idle clamp. Mode `3` (`TEST`) outputs a raw `7.68 MHz` rail-to-rail `0x00`/`0xFF` square wave.
