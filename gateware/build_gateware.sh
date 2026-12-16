@@ -21,11 +21,14 @@ if ! command -v yosys >/dev/null 2>&1; then
 fi
 
 TARGET="${1:-all}"
-DAC_DDR_122M="${DAC_DDR_122M:-0}"
+DAC_DDR_122M="${DAC_DDR_122M:-1}"
 
 case "${TARGET}" in
-    all_122m_ddr|sim_122m_ddr|synth_122m_ddr|tx_122m_ddr)
+    all_122m_ddr|sim_122m_ddr|synth_122m_ddr|tx_122m_ddr|tx_122m)
         DAC_DDR_122M=1
+        ;;
+    tx_61m)
+        DAC_DDR_122M=0
         ;;
 esac
 

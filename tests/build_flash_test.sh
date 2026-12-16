@@ -7,7 +7,7 @@ cd "${REPO_ROOT}"
 
 FLASH_ARGS=()
 TEST_ARGS=(--gain 255)
-DAC_DDR_122M="${DAC_DDR_122M:-0}"
+DAC_DDR_122M="${DAC_DDR_122M:-1}"
 for arg in "$@"; do
     case "${arg}" in
         --sudo)

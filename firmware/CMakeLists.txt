@@ -7,6 +7,8 @@ if(NOT DEFINED PICO_ICE_SDK_PATH OR PICO_ICE_SDK_PATH STREQUAL "")
         set(PICO_ICE_SDK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../pico-ice-sdk")
     elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../pico-ice-sdk/cmake/preinit_pico_ice_sdk.cmake")
         set(PICO_ICE_SDK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../pico-ice-sdk")
+    elseif(EXISTS "/tmp/toolchains/pico-ice-sdk/cmake/preinit_pico_ice_sdk.cmake")
+        set(PICO_ICE_SDK_PATH "/tmp/toolchains/pico-ice-sdk")
     elseif(EXISTS "/opt/devtools/pico-ice-sdk/cmake/preinit_pico_ice_sdk.cmake")
         set(PICO_ICE_SDK_PATH "/opt/devtools/pico-ice-sdk")
     else()
@@ -25,6 +27,8 @@ if(NOT DEFINED PICO_SDK_PATH OR PICO_SDK_PATH STREQUAL "")
         set(PICO_SDK_PATH "$ENV{PICO_SDK_PATH}")
     elseif(EXISTS "${PICO_ICE_SDK_PATH}/lib/pico-sdk/external/pico_sdk_import.cmake")
         set(PICO_SDK_PATH "${PICO_ICE_SDK_PATH}/lib/pico-sdk")
+    elseif(EXISTS "/tmp/toolchains/pico-sdk/external/pico_sdk_import.cmake")
+        set(PICO_SDK_PATH "/tmp/toolchains/pico-sdk")
     elseif(EXISTS "/opt/devtools/pico-sdk/external/pico_sdk_import.cmake")
         set(PICO_SDK_PATH "/opt/devtools/pico-sdk")
     else()
@@ -34,6 +38,11 @@ endif()
 
 if(NOT DEFINED PICO_TINYUSB_PATH AND DEFINED ENV{PICO_TINYUSB_PATH})
     set(PICO_TINYUSB_PATH "$ENV{PICO_TINYUSB_PATH}" CACHE PATH
+        "Path to the TinyUSB checkout used by the DDC firmware")
+elseif(NOT DEFINED PICO_TINYUSB_PATH
+       AND EXISTS "/tmp/toolchains/tinyusb/src/tusb.h"
+       AND EXISTS "/tmp/toolchains/tinyusb/hw/bsp/rp2040")
+    set(PICO_TINYUSB_PATH "/tmp/toolchains/tinyusb" CACHE PATH
         "Path to the TinyUSB checkout used by the DDC firmware")
 elseif(NOT DEFINED PICO_TINYUSB_PATH AND DEFINED ENV{HOME}
        AND EXISTS "$ENV{HOME}/tinyusb/src/tusb.h"
@@ -65,7 +74,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../gateware/build/ddc_sdr_rx.bin")
 elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bitstreams/ddc_sdr_rx.bin")
     set(_default_rx_bin "${CMAKE_CURRENT_SOURCE_DIR}/bitstreams/ddc_sdr_rx.bin")
 endif()
-set(DDC_FIRMWARE_NAME "ddc_sdr_61m" CACHE STRING
+set(DDC_FIRMWARE_NAME "ddc_sdr_122m" CACHE STRING
     "Firmware output base name reflecting DAC sample rate (e.g. ddc_sdr_61m or ddc_sdr_122m)")
 
 set(_default_tx_bin "")

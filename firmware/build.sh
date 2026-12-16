@@ -31,6 +31,13 @@ if [ -z "${PICO_SDK_PATH:-}" ]; then
     fi
 fi
 
+# Ensure CMake is in PATH (auto-detect /tmp/toolchains/cmake/bin)
+if ! command -v cmake >/dev/null 2>&1; then
+    if [ -d "/tmp/toolchains/cmake/bin" ]; then
+        export PATH="/tmp/toolchains/cmake/bin:${PATH}"
+    fi
+fi
+
 # If arm-none-eabi-gcc is not in PATH, check common local and /tmp toolchain locations
 if ! command -v arm-none-eabi-gcc >/dev/null 2>&1; then
     if [ -d "${HOME}/.bin/arm-gnu-toolchain/bin" ]; then
@@ -81,7 +88,8 @@ if ! command -v yosys >/dev/null 2>&1; then
     done
 fi
 
-if [ "${DAC_DDR_122M:-0}" = "1" ]; then
+DAC_DDR_122M="${DAC_DDR_122M:-1}"
+if [ "${DAC_DDR_122M}" = "1" ]; then
     TX_TARGET_BIN="ddc_sdr_tx_122m.bin"
     FW_BASE_NAME="ddc_sdr_122m"
 else
@@ -89,16 +97,17 @@ else
     FW_BASE_NAME="ddc_sdr_61m"
 fi
 
-# Rebuild only the selected TX bitstream from gateware/ sources if missing, stale, or NCO selection changed.
-# (ddc_sdr_rx.bin is supplied prebuilt in firmware/bitstreams/ddc_sdr_rx.bin.)
+# Rebuild ddc_sdr_rx.bin and/or the selected TX bitstream from gateware/ sources if missing, stale, or NCO selection changed.
 if [ "${FPGA_BOOT_MODE:-STORED}" != "DFU" ] && [ -f "${GATEWARE_DIR}/build_gateware.sh" ]; then
-    need_gateware_synth=0
+    need_tx_synth=0
+    need_rx_synth=0
+    rx_bin_path="${GATEWARE_BUILD_DIR}/ddc_sdr_rx.bin"
     tx_bin_path="${GATEWARE_BUILD_DIR}/${TX_TARGET_BIN}"
     tx_nco_stamp="${GATEWARE_BUILD_DIR}/.${TX_TARGET_BIN%.bin}.nco"
     tx_nco_req="${TX_NCO:-${TX_NCO_SV:-${TX_NCO_P:-auto}}}"
     case "${tx_nco_req}" in
         auto|"")
-            if [ "${DAC_DDR_122M:-0}" = "1" ]; then
+            if [ "${DAC_DDR_122M}" = "1" ]; then
                 expected_tx_nco="nco_122m_p8.sv"
             else
                 expected_tx_nco="nco_122m.sv"
@@ -109,23 +118,35 @@ if [ "${FPGA_BOOT_MODE:-STORED}" != "DFU" ] && [ -f "${GATEWARE_DIR}/build_gatew
         *) expected_tx_nco="$(basename "${tx_nco_req}")" ;;
     esac
     if [ ! -f "${tx_bin_path}" ]; then
-        need_gateware_synth=1
+        need_tx_synth=1
     elif [ ! -f "${tx_nco_stamp}" ] || [ "$(cat "${tx_nco_stamp}" 2>/dev/null || true)" != "${expected_tx_nco}" ]; then
-        need_gateware_synth=1
+        need_tx_synth=1
     elif [ -n "$(find "${GATEWARE_DIR}" -maxdepth 3 -path "${GATEWARE_BUILD_DIR}" -prune -o -type f \( -name '*.sv' -o -name '*.pcf' -o -name '*.mem' -o -name '*.py' -o -name 'build_gateware.sh' \) -newer "${tx_bin_path}" -print 2>/dev/null | head -n 1)" ]; then
-        need_gateware_synth=1
+        need_tx_synth=1
     fi
-    if [ "${need_gateware_synth}" -eq 1 ]; then
+    if [ -d "${GATEWARE_DIR}/half_duplex_rx" ]; then
+        if [ ! -f "${rx_bin_path}" ]; then
+            need_rx_synth=1
+        elif [ -n "$(find "${GATEWARE_DIR}/half_duplex_rx" "${GATEWARE_DIR}/common" "${GATEWARE_DIR}/build_gateware.sh" -maxdepth 2 -type f \( -name '*.sv' -o -name '*.pcf' -o -name '*.mem' -o -name '*.py' -o -name 'build_gateware.sh' \) -newer "${rx_bin_path}" -print 2>/dev/null | head -n 1)" ]; then
+            need_rx_synth=1
+        fi
+    fi
+    if [ "${need_tx_synth}" -eq 1 ] || [ "${need_rx_synth}" -eq 1 ]; then
         if command -v yosys >/dev/null 2>&1 && command -v nextpnr-ice40 >/dev/null 2>&1 && command -v icepack >/dev/null 2>&1; then
-            echo "Synthesizing ${TX_TARGET_BIN} in ${GATEWARE_BUILD_DIR} (DAC_DDR_122M=${DAC_DDR_122M:-0}, TX_NCO=${expected_tx_nco})..."
-            DAC_DDR_122M="${DAC_DDR_122M:-0}" bash "${GATEWARE_DIR}/build_gateware.sh" synth
+            if [ "${need_tx_synth}" -eq 1 ]; then
+                echo "Synthesizing ddc_sdr_rx.bin + ${TX_TARGET_BIN} in ${GATEWARE_BUILD_DIR} (DAC_DDR_122M=${DAC_DDR_122M}, TX_NCO=${expected_tx_nco})..."
+                DAC_DDR_122M="${DAC_DDR_122M}" bash "${GATEWARE_DIR}/build_gateware.sh" synth
+            else
+                echo "Synthesizing ddc_sdr_rx.bin in ${GATEWARE_BUILD_DIR}..."
+                DAC_DDR_122M="${DAC_DDR_122M}" bash "${GATEWARE_DIR}/build_gateware.sh" synth_rx
+            fi
         else
-            echo "WARNING: ${tx_bin_path} is missing or older than gateware sources, and yosys/nextpnr-ice40/icepack were not found in PATH." >&2
+            echo "WARNING: Gateware bitstream(s) missing or older than sources, and yosys/nextpnr-ice40/icepack were not found in PATH." >&2
         fi
     fi
 fi
 
-# Prebuilt RX bitstream (prefer override -> gateware/build -> firmware/bitstreams)
+# RX bitstream (prefer override -> gateware/build -> firmware/bitstreams)
 RX_BITSTREAM="${FPGA_RX_BITSTREAM_BIN:-}"
 if [ -z "${RX_BITSTREAM}" ]; then
     if [ -f "${GATEWARE_BUILD_DIR}/ddc_sdr_rx.bin" ]; then
@@ -135,7 +156,7 @@ if [ -z "${RX_BITSTREAM}" ]; then
     fi
 fi
 
-# TX bitstream (always prefer freshly built ../gateware/build/ddc_sdr_tx_122m.bin)
+# TX bitstream (prefer override -> gateware/build -> firmware/bitstreams)
 TX_BITSTREAM="${FPGA_TX_BITSTREAM_BIN:-}"
 if [ -z "${TX_BITSTREAM}" ]; then
     if [ -f "${GATEWARE_BUILD_DIR}/${TX_TARGET_BIN}" ]; then
@@ -150,6 +171,9 @@ FDX_BITSTREAM="${FPGA_FDX_BITSTREAM_BIN:-}"
 
 # Keep firmware/bitstreams/ synchronized when gateware/build/ outputs are used
 mkdir -p "${SCRIPT_DIR}/bitstreams"
+if [ -n "${RX_BITSTREAM}" ] && [ -f "${RX_BITSTREAM}" ] && [ "$(dirname "${RX_BITSTREAM}")" = "${GATEWARE_BUILD_DIR}" ]; then
+    cp -f "${RX_BITSTREAM}" "${SCRIPT_DIR}/bitstreams/$(basename "${RX_BITSTREAM}")"
+fi
 if [ -n "${TX_BITSTREAM}" ] && [ -f "${TX_BITSTREAM}" ] && [ "$(dirname "${TX_BITSTREAM}")" = "${GATEWARE_BUILD_DIR}" ]; then
     cp -f "${TX_BITSTREAM}" "${SCRIPT_DIR}/bitstreams/$(basename "${TX_BITSTREAM}")"
 fi
@@ -186,10 +210,10 @@ fi
 TINYUSB_ARG=""
 if [ -n "${PICO_TINYUSB_PATH:-}" ]; then
     TINYUSB_ARG="-DPICO_TINYUSB_PATH=${PICO_TINYUSB_PATH}"
-elif [ -d "${HOME}/tinyusb/src" ]; then
-    TINYUSB_ARG="-DPICO_TINYUSB_PATH=${HOME}/tinyusb"
 elif [ -d "/tmp/toolchains/tinyusb/src" ]; then
     TINYUSB_ARG="-DPICO_TINYUSB_PATH=/tmp/toolchains/tinyusb"
+elif [ -d "${HOME}/tinyusb/src" ]; then
+    TINYUSB_ARG="-DPICO_TINYUSB_PATH=${HOME}/tinyusb"
 elif [ -d "/opt/devtools/tinyusb/src" ]; then
     TINYUSB_ARG="-DPICO_TINYUSB_PATH=/opt/devtools/tinyusb"
 fi
@@ -200,7 +224,15 @@ if [ -n "${PICO_ICE_SDK_PATH:-}" ]; then
 fi
 
 PICOTOOL_ARG=""
-if [ -f "${SCRIPT_DIR}/../ddc_sdr_firmware/build-picow/_deps/picotool/picotool" ]; then
+if [ -n "${PICOTOOL_EXECUTABLE:-}" ] && [ -x "${PICOTOOL_EXECUTABLE}" ]; then
+    PICOTOOL_ARG="-DPICOTOOL_EXECUTABLE=${PICOTOOL_EXECUTABLE}"
+elif [ -x "/tmp/toolchains/picotool/picotool" ]; then
+    PICOTOOL_ARG="-DPICOTOOL_EXECUTABLE=/tmp/toolchains/picotool/picotool"
+elif [ -x "/tmp/toolchains/picotool/picotool/picotool" ]; then
+    PICOTOOL_ARG="-DPICOTOOL_EXECUTABLE=/tmp/toolchains/picotool/picotool/picotool"
+elif command -v picotool >/dev/null 2>&1; then
+    PICOTOOL_ARG="-DPICOTOOL_EXECUTABLE=$(command -v picotool)"
+elif [ -f "${SCRIPT_DIR}/../ddc_sdr_firmware/build-picow/_deps/picotool/picotool" ]; then
     PICOTOOL_ARG="-DPICOTOOL_EXECUTABLE=${SCRIPT_DIR}/../ddc_sdr_firmware/build-picow/_deps/picotool/picotool"
 elif [ -n "${PICO_NO_PICOTOOL:-}" ]; then
     PICOTOOL_ARG="-DPICO_NO_PICOTOOL=${PICO_NO_PICOTOOL}"
@@ -209,9 +241,9 @@ fi
 rm -rf "${BUILD_DIR}"/fpga_bitstream_*.h \
        "${BUILD_DIR}"/CMakeFiles/ddc_sdr.dir/main.c.o* \
        "${BUILD_DIR}"/CMakeFiles/ddc_sdr.dir/main.c.obj* \
-       "${BUILD_DIR}"/ddc_sdr*.uf2 \
-       "${BUILD_DIR}"/ddc_sdr*.elf \
-       "${BUILD_DIR}"/ddc_sdr*.bin
+       "${BUILD_DIR}/${FW_BASE_NAME}".uf2 \
+       "${BUILD_DIR}/${FW_BASE_NAME}".elf \
+       "${BUILD_DIR}/${FW_BASE_NAME}".bin
 
 cmake .. \
     -DPICO_BOARD=pico_dev_ice \
